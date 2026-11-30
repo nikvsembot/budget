@@ -13,6 +13,8 @@ A phone-first web app (installable on Android from Chrome, also works on a PC):
   Choose *Repeats* when adding an expense, or manage them in Settings → Recurring payments. Each payment is
   added by itself on its date (missed ones are filled in when the app is next opened); they can be paused or deleted.
   Payment ids are `r-<rule>-<date>`, so the phone and the PC never add the same payment twice.
+  Payments still to come this month show faintly on the Budget tab ("＋ ¥3,600 to be paid", dashed rows,
+  striped part of the bars), with what's left of the budget after them.
 - **Categories** — add one right from the Add screen (＋ New), pick an icon from a grid, and delete from the list;
   a deleted category's expenses and recurring payments move to a category you choose (with Undo).
 - **Budget** — monthly totals per category, optional monthly budgets, several currencies
@@ -40,6 +42,7 @@ node test/parse.test.mjs                    # receipt text parsing
 node test/recurring.test.mjs                # recurring payment dates
 python3 -I test/e2e_recurring.py .          # recurring payments in a phone-sized browser
 python3 -I test/e2e_categories.py .         # adding/deleting categories, 6-month repeats
+python3 -I test/e2e_upcoming.py .           # 'to be paid' recurring payments on the Budget tab
 python3 -I test/e2e_scan.py .               # fake phone photos -> Scan -> checks the amount (needs Playwright)
 ```
 

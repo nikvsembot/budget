@@ -224,3 +224,14 @@ input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--acc); flex
 .form label.switch { flex-direction: row; align-items: center; gap: 12px; color: var(--tx); font-size: 14px; }
 .form input[type=checkbox], .field input[type=checkbox] { width: 22px; height: 22px; min-height: 0; padding: 0; flex: none; }
 .form label.switch span { flex: 1; }
+
+/* recurring payments still to come this month: faint */
+.hero-up { color: #8fb7a8; opacity: .8; font-size: 14px; margin-top: 2px; }
+.hero-up.small { font-size: 13px; margin-top: 4px; }
+.bar { display: flex; }
+.bar i { flex: none; }
+.bar i.up { opacity: .38; border-radius: 0 9px 9px 0; background-image: repeating-linear-gradient(135deg, transparent 0 3px, #0006 3px 5px); }
+.bar.big i.up { background-color: var(--acc); }
+.cat-row small.up { color: var(--mut); opacity: .75; font-weight: 500; }
+.entry.ghost { background: transparent; border-style: dashed; opacity: .6; }
+.day.upcoming .day-head { color: #8fb7a8; }

@@ -48,6 +48,21 @@ export function nextDate(r) {
 }
 
 export const entryId = (r, date) => `r-${r.id}-${date}`;
+
+// Payments of active rules still to come between `from` and `to` (dates), not added yet. Sorted by date.
+export function upcoming(state, from, to) {
+  const out = [];
+  for (const r of Object.values(state.recurring || {})) {
+    if (!r.active) continue;
+    for (let n = 0; n < 2000; n++) {
+      const d = occurrence(r, n);
+      if (d > to) break;
+      if (d < from || (r.last && d <= r.last) || state.entries[entryId(r, d)]) continue;
+      out.push({ r, id: entryId(r, d), date: d, amount: r.amount, cur: r.cur, cat: r.cat });
+    }
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
 export const makeEntry = (r, date) => ({
   id: entryId(r, date), amount: r.amount, cur: r.cur, cat: r.cat, date, note: r.name,
   rc: null, batch: null, photo: false, rec: r.id, created: Date.now(),

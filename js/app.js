@@ -4,13 +4,13 @@ import { sync, initSync, signIn, signOutUser } from './sync.js';
 import { photos } from './photos.js';
 import { getRates, onRates, convert } from './fx.js';
 import { prepare, recognize, warmUp } from './ocr.js';
-import { PLAN, PLANS, planKey, ruleLabel, ruleWhen, perMonth, nextDate, addDue, isLastDay, endOfMonth } from './recurring.js';
+import { PLAN, PLANS, planKey, ruleLabel, ruleWhen, perMonth, nextDate, addDue, isLastDay, endOfMonth, upcoming } from './recurring.js';
 import {
   uid, today, isoDate as isoDateStr, monthOf, monthLabel, shiftMonth, dayLabel, shortDate, parseISO,
   CURRENCIES, CUR, money, moneyMix, sumByCur, roundAmount,
 } from './util.js';
 
-const VERSION = '1.2.1';
+const VERSION = '1.3.0';
 const TABS = ['home', 'receipts', 'settings'];
 
 // ---------- hooks ----------
@@ -130,9 +130,28 @@ function Home({ s, month, setMonth, onEdit }) {
       total += v;
       byCat[e.cat] = (byCat[e.cat] || 0) + v;
     }
-    const cats = Object.entries(byCat).map(([id, v]) => ({ c: catOf(settings, id), v })).sort((a, b) => b.v - a.v);
-    return { total, cats, unconverted: sumByCur(unconverted), other: sumByCur(converted) };
-  }, [list, fx, base, settings]);
+    return { total, byCat, unconverted: sumByCur(unconverted), other: sumByCur(converted) };
+  }, [list, fx, base]);
+
+  // Recurring payments still to come in this month (from today on), shown faintly.
+  const up = useMemo(() => {
+    const t = today(), start = month + '-01', end = endOfMonth(start);
+    const items = end < t ? [] : upcoming(s, start > t ? start : t, end);
+    let total = 0;
+    const byCat = {}, unconverted = [];
+    for (const p of items) {
+      const v = convert(p.amount, p.cur, base, fx);
+      if (v === null) { unconverted.push(p); continue; }
+      total += v;
+      byCat[p.cat] = (byCat[p.cat] || 0) + v;
+    }
+    const left = Object.keys(sumByCur(unconverted)).length ? ' + ' + moneyMix(sumByCur(unconverted)) : '';
+    return { items, total, byCat, extra: left };
+  }, [s.recurring, s.entries, month, fx, base]);
+
+  const catRows = useMemo(() => [...new Set([...Object.keys(stats.byCat), ...Object.keys(up.byCat)])]
+    .map(id => ({ c: catOf(settings, id), v: stats.byCat[id] || 0, u: up.byCat[id] || 0 }))
+    .sort((a, b) => b.v + b.u - (a.v + a.u)), [stats, up, settings]);
 
   const pending = useMemo(() => Object.values(s.entries).filter(e => e.rc === 'pending'), [s.entries]);
   const rec = useMemo(() => {
@@ -152,7 +171,9 @@ function Home({ s, month, setMonth, onEdit }) {
   const thisMonth = month === monthOf(today());
   const budget = settings.budget || 0;
   const daysLeft = thisMonth ? new Date(+month.slice(0, 4), +month.slice(5, 7), 0).getDate() - new Date().getDate() + 1 : 0;
-  const maxCat = Math.max(1, ...stats.cats.map(x => x.v));
+  const maxCat = Math.max(1, ...catRows.map(x => x.v + x.u));
+  const upShown = filter ? up.items.filter(p => p.cat === filter) : up.items;
+  const pct = (v, of) => Math.max(0, Math.min(100, (v / of) * 100));
 
   return html`<div class="page">
     <header class="top">
@@ -167,11 +188,15 @@ function Home({ s, month, setMonth, onEdit }) {
       <div class="hero-total">${money(stats.total, base, { round: true })}</div>
       ${Object.keys(stats.other).length > 0 && html`<div class="hero-sub">incl. ${moneyMix(stats.other)} converted to ${base}</div>`}
       ${Object.keys(stats.unconverted).length > 0 && html`<div class="hero-sub">+ ${moneyMix(stats.unconverted)} (converts when online)</div>`}
+      ${up.items.length > 0 && html`<div class="hero-up">＋ ${money(up.total, base, { round: true })}${up.extra} to be paid · ${up.items.length} recurring</div>`}
       ${budget > 0 && html`
-        <div class="bar big"><i style=${{ width: Math.min(100, (stats.total / budget) * 100) + '%' }} class=${stats.total > budget ? 'over' : ''}></i></div>
+        <div class="bar big"><i style=${{ width: pct(stats.total, budget) + '%' }} class=${stats.total > budget ? 'over' : ''}></i>${up.total > 0 && html`<i class="up" style=${{ width: Math.min(100 - pct(stats.total, budget), pct(up.total, budget)) + '%' }}></i>`}</div>
         <div class="hero-sub">${stats.total > budget
           ? html`<b class="neg">${money(stats.total - budget, base, { round: true })} over</b> the ${money(budget, base, { round: true })} budget`
-          : html`<b>${money(budget - stats.total, base, { round: true })} left</b> of ${money(budget, base, { round: true })}${thisMonth ? ` · ${daysLeft} day${daysLeft === 1 ? '' : 's'} to go` : ''}`}</div>`}
+          : html`<b>${money(budget - stats.total, base, { round: true })} left</b> of ${money(budget, base, { round: true })}${thisMonth ? ` · ${daysLeft} day${daysLeft === 1 ? '' : 's'} to go` : ''}`}</div>
+        ${up.total > 0 && stats.total <= budget && html`<div class="hero-up small">${budget - stats.total - up.total >= 0
+          ? `${money(budget - stats.total - up.total, base, { round: true })} left after recurring payments`
+          : `${money(stats.total + up.total - budget, base, { round: true })} over after recurring payments`}</div>`}`}
     </section>
 
     ${pending.length > 0 && html`<a class="pending-chip" href="#receipts">
@@ -184,18 +209,34 @@ function Home({ s, month, setMonth, onEdit }) {
       <span class="muted small">next: ${rec.next.r.name} · ${shortDate(rec.next.d)}</span>
     </button>`}
 
-    ${stats.cats.length > 0 && html`<section class="card">
-      ${stats.cats.map(({ c, v }) => html`<button class=${'cat-row' + (filter === c.id ? ' on' : '') + (filter && filter !== c.id ? ' dim' : '')} onClick=${() => setFilter(filter === c.id ? null : c.id)}>
+    ${catRows.length > 0 && html`<section class="card">
+      ${catRows.map(({ c, v, u }) => {
+        const of = c.budget > 0 ? c.budget : maxCat;
+        return html`<button class=${'cat-row' + (filter === c.id ? ' on' : '') + (filter && filter !== c.id ? ' dim' : '')} onClick=${() => setFilter(filter === c.id ? null : c.id)}>
         <span class="cat-ico sm" style=${{ background: c.color + '22', color: c.color }}>${c.icon}</span>
         <span class="cat-name">${c.name}</span>
-        <span class="amt">${money(v, base, { round: true })}${c.budget > 0 ? html`<small> / ${money(c.budget, base, { round: true })}</small>` : ''}</span>
-        <span class="bar"><i style=${{ width: Math.min(100, (v / (c.budget > 0 ? c.budget : maxCat)) * 100) + '%', background: c.budget > 0 && v > c.budget ? 'var(--neg)' : c.color }}></i></span>
-      </button>`)}
+        <span class="amt">${money(v, base, { round: true })}${u > 0 ? html`<small class="up"> +${money(u, base, { round: true })}</small>` : ''}${c.budget > 0 ? html`<small> / ${money(c.budget, base, { round: true })}</small>` : ''}</span>
+        <span class="bar"><i style=${{ width: pct(v, of) + '%', background: c.budget > 0 && v > c.budget ? 'var(--neg)' : c.color }}></i>${u > 0 && html`<i class="up" style=${{ width: Math.min(100 - pct(v, of), pct(u, of)) + '%', background: c.color }}></i>`}</span>
+      </button>`;
+      })}
     </section>`}
 
     ${filter && html`<div class="filter-note">Showing ${catOf(settings, filter).name} only · <button class="link" onClick=${() => setFilter(null)}>show all</button></div>`}
 
-    ${groups.length === 0 && html`<div class="empty">
+    ${upShown.length > 0 && html`<section class="day upcoming">
+      <div class="day-head"><span>To be paid ${thisMonth ? 'this month' : 'in ' + monthLabel(month).split(' ')[0]}</span><span>${moneyMix(sumByCur(upShown))}</span></div>
+      ${upShown.map(p => {
+        const c = catOf(settings, p.cat);
+        return html`<button class="entry ghost" key=${p.id} onClick=${() => openOverlay('recurring')}>
+          <span class="cat-ico" style=${{ background: c.color + '22', color: c.color }}>${c.icon}</span>
+          <span class="entry-main"><span class="entry-title">${p.r.name}</span><span class="entry-sub">${dayLabel(p.date)} · ${ruleWhen(p.r)}</span></span>
+          <span class="badge rec">🔁</span>
+          <span class="amt">${money(p.amount, p.cur)}</span>
+        </button>`;
+      })}
+    </section>`}
+
+    ${groups.length === 0 && upShown.length === 0 && html`<div class="empty">
       <div class="empty-ico">🪙</div>
       <p>No spending in ${monthLabel(month).split(' ')[0]}${filter ? ' for this category' : ''} yet.</p>
       <p class="muted">Tap <b>＋ Add</b> to type an amount, or <b>📷 Scan</b> to read a receipt.</p>
