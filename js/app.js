@@ -4,12 +4,13 @@ import { sync, initSync, signIn, signOutUser } from './sync.js';
 import { photos } from './photos.js';
 import { getRates, onRates, convert } from './fx.js';
 import { prepare, recognize, warmUp } from './ocr.js';
+import { EVERY, PER_MONTH, nextDate, addDue } from './recurring.js';
 import {
-  uid, today, monthOf, monthLabel, shiftMonth, dayLabel, shortDate, parseISO,
+  uid, today, isoDate as isoDateStr, monthOf, monthLabel, shiftMonth, dayLabel, shortDate, parseISO,
   CURRENCIES, CUR, money, moneyMix, sumByCur, roundAmount,
 } from './util.js';
 
-const VERSION = '1.0.1';
+const VERSION = '1.1.0';
 const TABS = ['home', 'receipts', 'settings'];
 
 // ---------- hooks ----------
@@ -42,6 +43,7 @@ function useRoute() {
 // Overlays (add/edit) push a history entry so the phone's back button closes them.
 let pushedOverlay = false;
 const openOverlay = h => { pushedOverlay = true; location.hash = h; };
+const isOverlay = r => r === 'recurring' || r.startsWith('add') || r.startsWith('edit/');
 function closeOverlay(tab) {
   if (pushedOverlay) { pushedOverlay = false; history.back(); }
   else location.replace('#' + tab);
@@ -101,6 +103,7 @@ function EntryRow({ e, settings, onClick, right }) {
       <span class="entry-title">${e.note || c.name}</span>
       <span class="entry-sub">${e.note ? c.name : ''}${right ? (e.note ? ' · ' : '') + shortDate(e.date) : ''}</span>
     </span>
+    ${e.rec && html`<span class="badge rec" title="Recurring payment">🔁</span>`}
     <${ReceiptBadge} e=${e} />
     <span class="amt">${money(e.amount, e.cur)}</span>
   </button>`;
@@ -132,6 +135,13 @@ function Home({ s, month, setMonth, onEdit }) {
   }, [list, fx, base, settings]);
 
   const pending = useMemo(() => Object.values(s.entries).filter(e => e.rc === 'pending'), [s.entries]);
+  const rec = useMemo(() => {
+    const rules = Object.values(s.recurring || {}).filter(r => r.active);
+    if (!rules.length) return null;
+    const monthly = monthlyCost(rules, base, fx);
+    const next = rules.map(r => ({ r, d: nextDate(r) })).sort((a, b) => a.d.localeCompare(b.d))[0];
+    return { n: rules.length, monthly, next };
+  }, [s.recurring, fx, base]);
   const shown = filter ? list.filter(e => e.cat === filter) : list;
   const groups = [];
   for (const e of shown) {
@@ -168,6 +178,11 @@ function Home({ s, month, setMonth, onEdit }) {
       <span>🧾 <b>${pending.length}</b> receipt${pending.length === 1 ? '' : 's'} to hand in</span>
       <span class="amt">${moneyMix(sumByCur(pending))}</span>
     </a>`}
+
+    ${rec && html`<button class="rec-chip" onClick=${() => openOverlay('recurring')}>
+      <span>🔁 <b>${rec.n}</b> recurring · ${money(rec.monthly.total, base, { round: true })}${rec.monthly.extra}/month</span>
+      <span class="muted small">next: ${rec.next.r.name} · ${shortDate(rec.next.d)}</span>
+    </button>`}
 
     ${stats.cats.length > 0 && html`<section class="card">
       ${stats.cats.map(({ c, v }) => html`<button class=${'cat-row' + (filter === c.id ? ' on' : '') + (filter && filter !== c.id ? ' dim' : '')} onClick=${() => setFilter(filter === c.id ? null : c.id)}>
@@ -333,6 +348,8 @@ function Editor({ route, file, s, onDone }) {
   const [cat, setCat] = useState(existing?.cat || null);
   const [date, setDate] = useState(existing?.date || today());
   const [note, setNote] = useState(existing?.note || '');
+  const rule = existing?.rec ? s.recurring?.[existing.rec] : null;
+  const [repeat, setRepeat] = useState(null); // null | 'week' | 'month' | 'year'
   const [rc, setRc] = useState(existing?.rc || null);
   const [batch, setBatch] = useState(existing?.batch || '');
   const [photo, setPhoto] = useState(null); // Blob
@@ -393,14 +410,17 @@ function Editor({ route, file, s, onDone }) {
   function save() {
     setTried(true);
     if (!valid) return;
+    const rid = repeat && !rule ? uid() : null;
     const e = {
-      id: existing?.id || uid(), amount: roundAmount(num, cur), cur, cat, date, note: note.trim(),
+      id: existing?.id || (rid ? `r-${rid}-${date}` : uid()), amount: roundAmount(num, cur), cur, cat, date, note: note.trim(),
       rc: rc || null, batch: rc === 'collected' ? batch || null : null, photo: !!photo,
-      created: existing?.created || Date.now(),
+      rec: rid || existing?.rec || null, created: existing?.created || Date.now(),
     };
     store.putEntry(e);
+    // The rule starts at this payment; later payments are added on their dates (and right away if already past).
+    if (rid) store.putRecurring({ id: rid, name: e.note || catOf(settings, cat).name, amount: e.amount, cur, cat, every: repeat, start: date, last: date, active: true, created: Date.now() });
     if (photoChanged) photo ? photos.put(e.id, photo) : photos.del(e.id);
-    toast(existing ? 'Saved' : `Added ${money(e.amount, cur)} · ${catOf(settings, cat).name}`);
+    toast((existing ? 'Saved' : `Added ${money(e.amount, cur)} · ${catOf(settings, cat).name}`) + (rid ? ` · repeats ${EVERY[repeat].toLowerCase()}` : ''));
     onDone();
   }
   const curOptions = [...new Set([...settings.curs, settings.cur, cur])];
@@ -481,6 +501,14 @@ function Editor({ route, file, s, onDone }) {
       <label class="field">Note<input value=${note} placeholder="Shop, item…" onInput=${e => setNote(e.target.value)} /></label>
     </div>
 
+    ${rule ? html`<div class="rec-info">🔁 ${EVERY[rule.every]} payment “${rule.name}”${rule.active ? ` · next ${shortDate(nextDate(rule))}` : ' · paused'}
+        <button class="link" onClick=${() => location.replace('#recurring')}>Manage</button></div>`
+      : html`<div class="section-label">Repeats</div>
+      <div class="seg four">
+        ${[[null, 'Once'], ['week', 'Weekly'], ['month', 'Monthly'], ['year', 'Yearly']].map(([k, l]) => html`<button class=${repeat === k ? 'on' : ''} onClick=${() => setRepeat(k)}>${l}</button>`)}
+      </div>
+      ${repeat && html`<p class="muted small hint">Added automatically ${repeat === 'week' ? 'every week' : repeat === 'month' ? `every month on day ${+date.slice(8)}` : `every year on ${shortDate(date)}`}${date < today() ? '. Payments after this date up to today are added too.' : '.'} Change or stop it anytime in Settings → Recurring payments.</p>`}`}
+
     ${existing && html`<div class="row-gap danger-zone">
       <${Confirm} label="Delete" confirmLabel="Tap again to delete" onConfirm=${() => {
         const copy = { ...existing };
@@ -551,6 +579,12 @@ function Settings({ s }) {
         <span class="muted small">${c.budget > 0 ? money(c.budget, settings.cur, { round: true }) + ' / month' : ''}</span>
         <span class="chev">›</span>
       </button>`)}
+    </section>
+
+    <section class="card pad">
+      <h2>Recurring payments</h2>
+      <p class="muted small">Subscriptions and bills that repeat (Discord, Grammarly, rent…) are added automatically on their payment date.</p>
+      <button class="btn ghost" onClick=${() => openOverlay('recurring')}>🔁 Manage recurring payments (${Object.keys(s.recurring || {}).length})</button>
     </section>
 
     <section class="card pad">
@@ -627,6 +661,148 @@ function exportCsv(s) {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
+// ---------- Recurring payments ----------
+// Adds payments that came due (on start, when the app comes back to the screen, and when data changes).
+function useRecurring() {
+  useEffect(() => {
+    let t = null;
+    const run = () => {
+      clearTimeout(t);
+      t = setTimeout(() => {
+        if (sync.status === 'starting') return; // wait for sign-in state
+        if (store.remote && !store.recReady && Date.now() - (store.remoteSince || 0) < 8000) { t = setTimeout(run, 1500); return; }
+        const added = addDue(store, today());
+        if (added.length === 1) toast(`🔁 Added ${added[0].note} ${money(added[0].amount, added[0].cur)} (${shortDate(added[0].date)})`);
+        else if (added.length > 1) toast(`🔁 Added ${added.length} recurring payments`);
+      }, 400);
+    };
+    run();
+    const offStore = store.on(run), offSync = sync.on(run);
+    const onVis = () => document.visibilityState === 'visible' && run();
+    document.addEventListener('visibilitychange', onVis);
+    return () => { offStore(); offSync(); document.removeEventListener('visibilitychange', onVis); clearTimeout(t); };
+  }, []);
+}
+
+function RecurringPage({ s, onClose }) {
+  const { settings } = s;
+  const base = settings.cur;
+  const fx = useRates(base);
+  const [edit, setEdit] = useState(null);
+  const rules = Object.values(s.recurring || {}).map(r => ({ r, next: nextDate(r) }))
+    .sort((a, b) => (b.r.active ? 1 : 0) - (a.r.active ? 1 : 0) || a.next.localeCompare(b.next));
+  const active = rules.filter(x => x.r.active);
+  const cost = monthlyCost(active.map(x => x.r), base, fx), monthly = cost.total;
+  const defaultCat = (settings.cats.find(c => c.id === 'bills') || settings.cats[0])?.id;
+
+  return html`<div class="editor">
+    <header class="top">
+      <button class="icon-btn" aria-label="Close" onClick=${onClose}>✕</button>
+      <h1>Recurring payments</h1>
+      <span class="spacer"></span>
+    </header>
+    ${rules.length > 0 && html`<section class="hero">
+      <div class="hero-label">Every month</div>
+      <div class="hero-total">${money(monthly, base, { round: true })}</div>
+      ${cost.extra && html`<div class="hero-sub">${cost.extra.slice(3)} more (converts when online)</div>`}
+      <div class="hero-sub">${active.length} active · ${money(monthly * 12, base, { round: true })} a year · added automatically on each payment date</div>
+    </section>`}
+    ${rules.length === 0 && html`<div class="empty"><div class="empty-ico">🔁</div>
+      <p>No recurring payments yet.</p>
+      <p class="muted">Add Discord, Grammarly, rent or any bill that repeats. It's added to your spending by itself on every payment date.</p></div>`}
+    ${rules.map(({ r, next }) => {
+      const c = catOf(settings, r.cat);
+      return html`<button class=${'entry' + (r.active ? '' : ' paused')} key=${r.id} onClick=${() => setEdit(r)}>
+        <span class="cat-ico" style=${{ background: c.color + '22', color: c.color }}>${c.icon}</span>
+        <span class="entry-main">
+          <span class="entry-title">${r.name}</span>
+          <span class="entry-sub">${EVERY[r.every]} · ${r.active ? 'next ' + shortDate(next) : 'paused'}</span>
+        </span>
+        <span class="amt">${money(r.amount, r.cur)}</span>
+      </button>`;
+    })}
+    <div class="save-bar"><button class="btn primary wide" onClick=${() => setEdit({ isNew: true, name: '', amount: '', cur: base, cat: defaultCat, every: 'month', start: today(), active: true })}>＋ Add recurring payment</button></div>
+    ${edit && html`<${RuleEditor} rule=${edit} s=${s} onClose=${() => setEdit(null)} />`}
+  </div>`;
+}
+
+function RuleEditor({ rule, s, onClose }) {
+  const { settings } = s;
+  const isNew = !!rule.isNew;
+  const [name, setName] = useState(rule.name);
+  const [amount, setAmount] = useState(rule.amount === '' ? '' : String(rule.amount));
+  const [cur, setCur] = useState(rule.cur);
+  const [cat, setCat] = useState(rule.cat);
+  const [every, setEvery] = useState(rule.every);
+  const firstNext = isNew ? rule.start : nextDate(rule);
+  const [date, setDate] = useState(firstNext);
+  const [active, setActive] = useState(rule.active);
+  const [tried, setTried] = useState(false);
+  const num = parseFloat(String(amount).replace(/[^\d.,]/g, '').replace(',', '.'));
+  const valid = num > 0 && cat && name.trim();
+  const curOptions = [...new Set([...settings.curs, settings.cur, cur])];
+  const yesterday = isoDateOffset(today(), -1);
+
+  function save() {
+    setTried(true);
+    if (!valid) return;
+    const r = { ...rule, name: name.trim(), amount: roundAmount(num, cur), cur, cat, every, active };
+    delete r.isNew;
+    if (isNew) Object.assign(r, { id: uid(), start: date, last: null, created: Date.now() });
+    else {
+      // New schedule: payments continue from the chosen next date.
+      if (date !== firstNext || every !== rule.every) Object.assign(r, { start: date, last: isoDateOffset(date, -1) });
+      // Resuming after a pause doesn't add the payments that were skipped.
+      if (active && !rule.active && (!r.last || r.last < yesterday)) r.last = r.start <= yesterday ? yesterday : r.last;
+    }
+    store.putRecurring(r);
+    toast(isNew ? `🔁 ${r.name} added · ${EVERY[every].toLowerCase()}` : 'Saved');
+    onClose();
+  }
+
+  return html`<${Modal} title=${isNew ? 'New recurring payment' : 'Edit recurring payment'} onClose=${onClose}>
+    <div class="form">
+      <label>Name<input value=${name} placeholder="e.g. Discord Nitro" onInput=${e => setName(e.target.value)} /></label>
+      <div class="amount-box sm">
+        <select class="cur-select" value=${cur} onChange=${e => setCur(e.target.value)} aria-label="Currency">
+          ${curOptions.map(c => html`<option value=${c}>${c} ${CUR[c]?.[1] || ''}</option>`)}
+          <option disabled>──────</option>
+          ${CURRENCIES.filter(c => !curOptions.includes(c[0])).map(c => html`<option value=${c[0]}>${c[0]} ${c[1]} · ${c[2]}</option>`)}
+        </select>
+        <input class="amount-input" inputmode="decimal" placeholder="0" value=${amount} onInput=${e => setAmount(e.target.value)} aria-label="Amount" />
+      </div>
+      <div class="seg three">
+        ${Object.entries(EVERY).map(([k, l]) => html`<button type="button" class=${every === k ? 'on' : ''} onClick=${() => setEvery(k)}>${l}</button>`)}
+      </div>
+      <label>${isNew ? 'First payment' : 'Next payment'}<input type="date" value=${date} onInput=${e => setDate(e.target.value || today())} /></label>
+      ${isNew && date < today() && html`<p class="muted small">Payments from this date up to today are added now.</p>`}
+      <div class=${'section-label' + (tried && !cat ? ' neg' : '')}>Category</div>
+      <div class="cat-grid">
+        ${settings.cats.map(c => html`<button type="button" class=${'cat-pick' + (cat === c.id ? ' on' : '')} style=${{ '--c': c.color }} onClick=${() => setCat(c.id)}>
+          <span class="cat-ico" style=${{ background: c.color + '22', color: c.color }}>${c.icon}</span><span>${c.name}</span>
+        </button>`)}
+      </div>
+      ${!isNew && html`<label class="switch"><input type="checkbox" checked=${active} onChange=${e => setActive(e.target.checked)} />
+        <span>Active (turn off to pause or stop it)</span></label>`}
+      ${tried && !valid && html`<p class="neg small">${!name.trim() ? 'Give it a name' : !(num > 0) ? 'Type the amount' : 'Pick a category'}</p>`}
+      <button class="btn primary wide" onClick=${save}>${isNew ? 'Add' : 'Save'}</button>
+      ${!isNew && html`<${Confirm} label="Delete" confirmLabel="Delete? Payments already added stay"
+        onConfirm=${() => { store.delRecurring(rule.id); toast(`Deleted ${rule.name}`); onClose(); }} />`}
+    </div>
+  </${Modal}>`;
+}
+// Monthly cost of active rules in the main currency; amounts without an exchange rate yet are listed apart.
+function monthlyCost(rules, base, fx) {
+  let total = 0;
+  const unconverted = {};
+  for (const r of rules) {
+    const m = r.amount * PER_MONTH[r.every], v = convert(m, r.cur, base, fx);
+    if (v === null) unconverted[r.cur] = (unconverted[r.cur] || 0) + m; else total += v;
+  }
+  return { total, extra: Object.keys(unconverted).length ? ' + ' + moneyMix(unconverted) : '' };
+}
+const isoDateOffset = (iso, days) => { const d = parseISO(iso); d.setDate(d.getDate() + days); return isoDateStr(d); };
+
 // ---------- App ----------
 function App() {
   const s = useStore();
@@ -636,7 +812,8 @@ function App() {
   const [file, setFile] = useState(null);
   const fileRef = useRef();
   const isTab = TABS.includes(route);
-  const overlay = isTab ? null : route.startsWith('add') || route.startsWith('edit/') ? route : null;
+  const overlay = !isTab && isOverlay(route) ? route : null;
+  useRecurring();
 
   useEffect(() => {
     if (isTab) { setTab(route); pushedOverlay = false; }
@@ -667,7 +844,8 @@ function App() {
       ${[['home', '🏠', 'Budget'], ['receipts', '🧾', 'Receipts'], ['settings', '⚙️', 'Settings']].map(([k, i, l]) => html`
         <a href=${'#' + k} class=${tab === k ? 'on' : ''}><span>${i}</span>${l}${k === 'receipts' && pendingCount(s) > 0 ? html`<b class="dot">${pendingCount(s)}</b>` : ''}</a>`)}
     </nav>`}
-    ${overlay && html`<${Editor} key=${overlay} route=${overlay} file=${file} s=${s} onDone=${() => { setFile(null); closeOverlay(tab); }} />`}
+    ${overlay === 'recurring' && html`<${RecurringPage} s=${s} onClose=${() => closeOverlay(tab)} />`}
+    ${overlay && overlay !== 'recurring' && html`<${Editor} key=${overlay} route=${overlay} file=${file} s=${s} onDone=${() => { setFile(null); closeOverlay(tab); }} />`}
     <${Toast} />
   `;
 }

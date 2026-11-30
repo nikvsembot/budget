@@ -5,7 +5,7 @@
   "description": "Budget app with free on-phone receipt scanning and handed-in receipt batches",
   "scripts": {
     "vendor": "node scripts/vendor.mjs",
-    "test": "node test/parse.test.mjs",
+    "test": "node test/parse.test.mjs && node test/recurring.test.mjs",
     "serve": "python3 -m http.server 8080"
   },
   "devDependencies": {

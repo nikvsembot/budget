@@ -2,7 +2,7 @@
 // Receipt reader files (big, never change): cache-first.
 const CACHE = 'budget-v1';
 const SHELL = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/store.js', 'js/sync.js', 'js/config.js', 'js/util.js',
-  'js/parse.js', 'js/ocr.js', 'js/photos.js', 'js/fx.js', 'vendor/ui.mjs', 'vendor/firebase.mjs', 'manifest.webmanifest', 'icons/icon-192.png'];
+  'js/parse.js', 'js/ocr.js', 'js/recurring.js', 'js/photos.js', 'js/fx.js', 'vendor/ui.mjs', 'vendor/firebase.mjs', 'manifest.webmanifest', 'icons/icon-192.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

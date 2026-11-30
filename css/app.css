@@ -174,3 +174,17 @@ input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--acc); flex
 .toast .link { color: #0a7a55; }
 @keyframes pop { from { opacity: 0; transform: translate(-50%, -8px); } }
 @media (min-width: 600px) { .modal-bg { align-items: center; } .modal { border-radius: 22px; } }
+
+/* recurring payments */
+.rec-chip { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; padding: 11px 14px; margin-bottom: 12px; border-radius: 14px; background: #141f2b; border: 1px solid #23384d; color: #b9d7f2; }
+.rec-chip b { color: var(--tx); }
+.badge.rec { background: #16283a; font-size: 12px; }
+.entry.paused { opacity: .5; }
+.rec-info { margin-top: 14px; padding: 11px 14px; border-radius: 14px; background: #141f2b; border: 1px solid #23384d; color: #b9d7f2; display: flex; justify-content: space-between; gap: 10px; align-items: center; }
+.hint { margin: 8px 4px 0; }
+.amount-box.sm { margin: 0; }
+.amount-box.sm .amount-input { font-size: 28px; }
+.modal .cat-grid { gap: 4px; }
+.modal .cat-pick { padding: 6px 2px; }
+.modal .cat-pick .cat-ico { width: 34px; height: 34px; font-size: 17px; }
+.modal .section-label { margin: 2px 0 -4px; }

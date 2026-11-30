@@ -1,6 +1,7 @@
 // App state, saved on the phone (localStorage) and mirrored to Firebase when signed in (see sync.js).
 // entries: {id: {id, amount, cur, cat, date, note, rc: null|'pending'|'collected', batch, photo, created, updated}}
 // batches: {id: {id, name, date, created}}   settings: {cur, curs, cats, budget, ocr, photos}
+// recurring: {id: rule} (see recurring.js); generated entries have rec: ruleId
 import { uid } from './util.js';
 
 const KEY = 'budget.v1';
@@ -24,14 +25,15 @@ export const COLORS = ['#5fd4a8', '#f2994a', '#56b4f0', '#b59cf5', '#f2c94c', '#
 function load() {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) || '{}');
-    return { entries: s.entries || {}, batches: s.batches || {}, settings: { ...DEFAULT_SETTINGS, ...(s.settings || {}) } };
-  } catch { return { entries: {}, batches: {}, settings: { ...DEFAULT_SETTINGS } }; }
+    return { entries: s.entries || {}, batches: s.batches || {}, recurring: s.recurring || {}, settings: { ...DEFAULT_SETTINGS, ...(s.settings || {}) } };
+  } catch { return { entries: {}, batches: {}, recurring: {}, settings: { ...DEFAULT_SETTINGS } }; }
 }
 
 let saveTimer = null;
 export const store = {
   state: load(),
   remote: null, // set by sync.js while signed in
+  recReady: false, // true once Firebase has sent the latest recurring rules (so old copies don't re-add payments)
   listeners: new Set(),
   on(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); },
   emit() {
@@ -85,6 +87,20 @@ export const store = {
       .map(e => ({ ...e, batch: null, rc: back ? 'pending' : 'collected' }));
     this.remote?.delBatch(id);
     if (list.length) this.putEntries(list); else this.emit();
+  },
+
+  putRecurring(r) {
+    this.state.recurring = { ...this.state.recurring, [r.id]: r };
+    this.emit();
+    this.remote?.putRecurring(r);
+  },
+  // Deletes the rule only; payments already added stay in the history.
+  delRecurring(id) {
+    const recurring = { ...this.state.recurring };
+    delete recurring[id];
+    this.state.recurring = recurring;
+    this.emit();
+    this.remote?.delRecurring(id);
   },
 
   setSettings(patch) {

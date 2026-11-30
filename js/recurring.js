@@ -1,0 +1,59 @@
+// Recurring payments (subscriptions like Discord or Grammarly).
+// A rule: {id, name, amount, cur, cat, every: 'week'|'month'|'year', start: 'YYYY-MM-DD', last: date|null, active, created}
+// `last` is the newest payment date already added. Payments are added on their due date with the id
+// "r-<rule>-<date>", so the phone and the PC can both add them without making duplicates.
+import { isoDate, parseISO } from './util.js';
+
+export const EVERY = { week: 'Weekly', month: 'Monthly', year: 'Yearly' };
+export const PER_MONTH = { week: 52 / 12, month: 1, year: 1 / 12 };
+
+const dim = (y, m) => new Date(y, m + 1, 0).getDate(); // days in month (m is 0-based)
+
+// n-th payment date of a rule (n = 0 is the first payment).
+export function occurrence(r, n) {
+  const s = parseISO(r.start);
+  if (r.every === 'week') return isoDate(new Date(s.getFullYear(), s.getMonth(), s.getDate() + 7 * n));
+  const months = r.every === 'year' ? 12 * n : n;
+  const y = s.getFullYear() + Math.floor((s.getMonth() + months) / 12), m = (s.getMonth() + months) % 12;
+  return isoDate(new Date(y, m, Math.min(s.getDate(), dim(y, m)))); // 31st -> last day of shorter months
+}
+
+// Payment dates after `last` up to and including `upto`.
+export function dueDates(r, upto) {
+  const out = [];
+  for (let n = 0; n < 2000; n++) {
+    const d = occurrence(r, n);
+    if (d > upto) break;
+    if (!r.last || d > r.last) out.push(d);
+  }
+  return out;
+}
+
+export function nextDate(r) {
+  for (let n = 0; n < 2000; n++) {
+    const d = occurrence(r, n);
+    if (!r.last || d > r.last) return d;
+  }
+  return null;
+}
+
+export const entryId = (r, date) => `r-${r.id}-${date}`;
+export const makeEntry = (r, date) => ({
+  id: entryId(r, date), amount: r.amount, cur: r.cur, cat: r.cat, date, note: r.name,
+  rc: null, batch: null, photo: false, rec: r.id, created: Date.now(),
+});
+
+// Adds every payment that has come due. Returns the new entries.
+export function addDue(store, upto) {
+  const added = [], rules = [];
+  for (const r of Object.values(store.state.recurring || {})) {
+    if (!r.active) continue;
+    const dates = dueDates(r, upto);
+    if (!dates.length) continue;
+    for (const d of dates) if (!store.state.entries[entryId(r, d)]) added.push(makeEntry(r, d));
+    rules.push({ ...r, last: dates[dates.length - 1] });
+  }
+  if (added.length) store.putEntries(added);
+  for (const r of rules) store.putRecurring(r);
+  return added;
+}

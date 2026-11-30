@@ -1,6 +1,6 @@
 // Phone <-> PC sync through Firebase (Google sign-in + Firestore; works offline and catches up later).
 // Uses the same Firebase project as Deckscan. Data lives under users/{uid}/:
-//   budgetEntries/{id}, budgetBatches/{id}, budgetPhotos/{entryId} = {d: jpeg data URL}, budgetMeta/settings
+//   budgetEntries/{id}, budgetBatches/{id}, budgetRecurring/{id}, budgetPhotos/{entryId} = {d: jpeg data URL}, budgetMeta/settings
 import { FIREBASE_CONFIG } from './config.js';
 import { store } from './store.js';
 
@@ -50,6 +50,8 @@ async function writeMany(ops) {
 
 async function attach(user) {
   sync.set({ status: 'syncing', user: { name: user.displayName, email: user.email, uid: user.uid }, error: null });
+  store.recReady = false;
+  store.remoteSince = Date.now();
   const base = ['users', user.uid];
   const ref = (col, id) => fb.doc(fsdb, ...base, col, id);
   const mergedKey = 'budget.merged.' + user.uid;
@@ -62,6 +64,7 @@ async function attach(user) {
       if (!remoteSettings?.exists()) ops.push([ref('budgetMeta', 'settings'), s.settings]);
       for (const e of Object.values(s.entries)) ops.push([ref('budgetEntries', e.id), e]);
       for (const b of Object.values(s.batches)) ops.push([ref('budgetBatches', b.id), b]);
+      for (const r of Object.values(s.recurring || {})) ops.push([ref('budgetRecurring', r.id), r]);
       await writeMany(ops);
       localStorage.setItem(mergedKey, '1');
     }
@@ -73,6 +76,8 @@ async function attach(user) {
     putBatch: b => fb.setDoc(ref('budgetBatches', b.id), b).catch(fail),
     delBatch: id => fb.deleteDoc(ref('budgetBatches', id)).catch(fail),
     putSettings: s => fb.setDoc(ref('budgetMeta', 'settings'), s).catch(fail),
+    putRecurring: r => fb.setDoc(ref('budgetRecurring', r.id), r).catch(fail),
+    delRecurring: id => fb.deleteDoc(ref('budgetRecurring', id)).catch(fail),
     putPhoto: (id, d) => fb.setDoc(ref('budgetPhotos', id), { d }).catch(fail),
     delPhoto: id => fb.deleteDoc(ref('budgetPhotos', id)).catch(() => {}),
     getPhoto: async id => { const s = await fb.getDoc(ref('budgetPhotos', id)); return s.exists() ? s.data().d : null; },
@@ -80,11 +85,13 @@ async function attach(user) {
   const listen = (col, kind) => unsubs.push(fb.onSnapshot(fb.collection(fsdb, ...base, col), { includeMetadataChanges: true }, snap => {
     const out = {};
     snap.forEach(d => { out[d.id] = d.data(); });
+    if (kind === 'recurring' && !snap.metadata.fromCache) store.recReady = true;
     store.replace(kind, out);
     if (kind === 'entries') sync.set({ status: snap.metadata.hasPendingWrites || snap.metadata.fromCache ? 'syncing' : 'synced' });
   }, fail));
   listen('budgetEntries', 'entries');
   listen('budgetBatches', 'batches');
+  listen('budgetRecurring', 'recurring');
   unsubs.push(fb.onSnapshot(ref('budgetMeta', 'settings'), snap => { if (snap.exists()) store.replace('settings', snap.data()); }, fail));
 }
 
