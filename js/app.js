@@ -4,13 +4,13 @@ import { sync, initSync, signIn, signOutUser } from './sync.js';
 import { photos } from './photos.js';
 import { getRates, onRates, convert } from './fx.js';
 import { prepare, recognize, warmUp } from './ocr.js';
-import { EVERY, PER_MONTH, nextDate, addDue } from './recurring.js';
+import { PLAN, PLANS, planKey, ruleLabel, perMonth, nextDate, addDue } from './recurring.js';
 import {
   uid, today, isoDate as isoDateStr, monthOf, monthLabel, shiftMonth, dayLabel, shortDate, parseISO,
   CURRENCIES, CUR, money, moneyMix, sumByCur, roundAmount,
 } from './util.js';
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const TABS = ['home', 'receipts', 'settings'];
 
 // ---------- hooks ----------
@@ -349,7 +349,8 @@ function Editor({ route, file, s, onDone }) {
   const [date, setDate] = useState(existing?.date || today());
   const [note, setNote] = useState(existing?.note || '');
   const rule = existing?.rec ? s.recurring?.[existing.rec] : null;
-  const [repeat, setRepeat] = useState(null); // null | 'week' | 'month' | 'year'
+  const [repeat, setRepeat] = useState(null); // null or a PLAN key: 'week' | 'month' | 'month3' | 'month6' | 'year'
+  const [manageCats, setManageCats] = useState(false);
   const [rc, setRc] = useState(existing?.rc || null);
   const [batch, setBatch] = useState(existing?.batch || '');
   const [photo, setPhoto] = useState(null); // Blob
@@ -418,9 +419,9 @@ function Editor({ route, file, s, onDone }) {
     };
     store.putEntry(e);
     // The rule starts at this payment; later payments are added on their dates (and right away if already past).
-    if (rid) store.putRecurring({ id: rid, name: e.note || catOf(settings, cat).name, amount: e.amount, cur, cat, every: repeat, start: date, last: date, active: true, created: Date.now() });
+    if (rid) store.putRecurring({ id: rid, name: e.note || catOf(settings, cat).name, amount: e.amount, cur, cat, every: PLAN[repeat].every, n: PLAN[repeat].n, start: date, last: date, active: true, created: Date.now() });
     if (photoChanged) photo ? photos.put(e.id, photo) : photos.del(e.id);
-    toast((existing ? 'Saved' : `Added ${money(e.amount, cur)} · ${catOf(settings, cat).name}`) + (rid ? ` · repeats ${EVERY[repeat].toLowerCase()}` : ''));
+    toast((existing ? 'Saved' : `Added ${money(e.amount, cur)} · ${catOf(settings, cat).name}`) + (rid ? ` · repeats ${PLAN[repeat].label.toLowerCase()}` : ''));
     onDone();
   }
   const curOptions = [...new Set([...settings.curs, settings.cur, cur])];
@@ -446,6 +447,11 @@ function Editor({ route, file, s, onDone }) {
         onInput=${e => { touched.current = true; setAmount(e.target.value); }} aria-label="Amount" />
     </div>
 
+    <div class="two meta">
+      <label class="field">📅 Date<input type="date" value=${date} onInput=${e => setDate(e.target.value || today())} /></label>
+      <label class="field">✏️ Note<input value=${note} placeholder="Shop, item…" onInput=${e => setNote(e.target.value)} /></label>
+    </div>
+
     ${scan && html`<div class=${'scan-box ' + scan.status}>
       ${busy && html`<div class="scan-status"><span class="spin"></span>${scan.step}…${scan.status === 'reading' && scan.progress > 0 && scan.progress < 1 ? ` ${Math.round(scan.progress * 100)}%` : ''}</div>
         <div class="muted small">Pick a category while it reads.${scan.step?.startsWith('Loading') ? ' The first scan downloads the reader once (about 6 MB).' : ''}</div>`}
@@ -466,12 +472,12 @@ function Editor({ route, file, s, onDone }) {
       `}
     </div>`}
 
-    <div class=${'section-label' + (tried && !cat ? ' neg' : '')}>${tried && !cat ? 'Pick a category' : 'Category'}</div>
-    <div class="cat-grid">
-      ${settings.cats.map(c => html`<button class=${'cat-pick' + (cat === c.id ? ' on' : '')} style=${{ '--c': c.color }} onClick=${() => setCat(c.id)}>
-        <span class="cat-ico" style=${{ background: c.color + '22', color: c.color }}>${c.icon}</span><span>${c.name}</span>
-      </button>`)}
+    <div class="section-label row-between">
+      <span class=${tried && !cat ? 'neg' : ''}>${tried && !cat ? 'Pick a category' : 'Category'}</span>
+      <button class="link" onClick=${() => setManageCats(true)}>✏️ Edit categories</button>
     </div>
+    <${CatGrid} s=${s} value=${cat} onPick=${setCat} />
+    ${manageCats && html`<${Modal} title="Categories" onClose=${() => setManageCats(false)}><${CategoryList} s=${s} /></${Modal}>`}
 
     <div class="photo-row">
       ${photoUrl
@@ -496,18 +502,15 @@ function Editor({ route, file, s, onDone }) {
         ${batches.map(b => html`<option value=${b.id}>${b.name} (${shortDate(b.date)})</option>`)}
       </select></label>`}
 
-    <div class="two">
-      <label class="field">Date<input type="date" value=${date} onInput=${e => setDate(e.target.value || today())} /></label>
-      <label class="field">Note<input value=${note} placeholder="Shop, item…" onInput=${e => setNote(e.target.value)} /></label>
-    </div>
-
-    ${rule ? html`<div class="rec-info">🔁 ${EVERY[rule.every]} payment “${rule.name}”${rule.active ? ` · next ${shortDate(nextDate(rule))}` : ' · paused'}
+    ${rule ? html`<div class="rec-info">🔁 ${ruleLabel(rule)} payment “${rule.name}”${rule.active ? ` · next ${shortDate(nextDate(rule))}` : ' · paused'}
         <button class="link" onClick=${() => location.replace('#recurring')}>Manage</button></div>`
       : html`<div class="section-label">Repeats</div>
-      <div class="seg four">
-        ${[[null, 'Once'], ['week', 'Weekly'], ['month', 'Monthly'], ['year', 'Yearly']].map(([k, l]) => html`<button class=${repeat === k ? 'on' : ''} onClick=${() => setRepeat(k)}>${l}</button>`)}
+      <div class="chips plan">
+        ${[[null, 'Once'], ...PLANS.map(([e, n, l]) => [planKey(e, n), l])].map(([k, l]) => html`<button class=${'chip' + (repeat === k ? ' on' : '')} onClick=${() => setRepeat(k)}>${l}</button>`)}
       </div>
-      ${repeat && html`<p class="muted small hint">Added automatically ${repeat === 'week' ? 'every week' : repeat === 'month' ? `every month on day ${+date.slice(8)}` : `every year on ${shortDate(date)}`}${date < today() ? '. Payments after this date up to today are added too.' : '.'} Change or stop it anytime in Settings → Recurring payments.</p>`}`}
+      ${repeat && html`<p class="muted small hint">Added automatically ${repeat === 'week' ? 'every week'
+        : repeat === 'year' ? `every year on ${shortDate(date)}`
+        : `${PLAN[repeat].label.toLowerCase()} on day ${+date.slice(8)}`}${date < today() ? '. Payments after this date up to today are added too.' : '.'} Change or stop it anytime in Settings → Recurring payments.</p>`}`}
 
     ${existing && html`<div class="row-gap danger-zone">
       <${Confirm} label="Delete" confirmLabel="Tap again to delete" onConfirm=${() => {
@@ -534,7 +537,6 @@ const QUICK = ['JPY', 'USD', 'EUR', 'RUB', 'GBP', 'KRW', 'CNY', 'TWD', 'HKD', 'T
 function Settings({ s }) {
   const { settings } = s;
   const sy = useSync();
-  const [editCat, setEditCat] = useState(null);
   const fx = useRates(settings.cur);
   const set = p => store.setSettings(p);
   const toggleIn = (key, v) => {
@@ -572,13 +574,8 @@ function Settings({ s }) {
     </section>
 
     <section class="card pad">
-      <div class="row-between"><h2>Categories</h2><button class="link" onClick=${() => setEditCat({ id: uid(), name: '', icon: '🏷️', color: COLORS[settings.cats.length % COLORS.length], budget: 0, isNew: true })}>＋ Add</button></div>
-      ${settings.cats.map(c => html`<button class="cat-row plain" onClick=${() => setEditCat(c)}>
-        <span class="cat-ico sm" style=${{ background: c.color + '22', color: c.color }}>${c.icon}</span>
-        <span class="cat-name">${c.name}</span>
-        <span class="muted small">${c.budget > 0 ? money(c.budget, settings.cur, { round: true }) + ' / month' : ''}</span>
-        <span class="chev">›</span>
-      </button>`)}
+      <h2>Categories</h2>
+      <${CategoryList} s=${s} />
     </section>
 
     <section class="card pad">
@@ -603,20 +600,107 @@ function Settings({ s }) {
     </section>
     <p class="muted small center">Budget ${VERSION}</p>
 
-    ${editCat && html`<${CatEditor} cat=${editCat} settings=${settings} s=${s} onClose=${() => setEditCat(null)} />`}
   </div>`;
 }
 
-function CatEditor({ cat, settings, s, onClose }) {
+const ICONS = ['🛒', '🍜', '🍱', '☕', '🍺', '🍰', '🚃', '🚕', '✈️', '⛽', '🏠', '💡', '📱', '💻', '🌐', '🎮', '🃏', '🎬', '🎵', '📚',
+  '💊', '🏥', '👕', '👟', '💇', '🧴', '🎁', '🐶', '👶', '🏋️', '⚽', '🎓', '💼', '🛠️', '🚗', '🏦', '💳', '🧾', '🔁', '📦'];
+const newCat = settings => ({ id: uid(), name: '', icon: '🏷️', color: COLORS[settings.cats.length % COLORS.length], budget: 0, isNew: true });
+
+// Category picker used when adding an expense or a recurring payment, with a "＋ New" tile at the end.
+function CatGrid({ s, value, onPick }) {
+  const { settings } = s;
+  const [adding, setAdding] = useState(null);
+  return html`<div class="cat-grid">
+    ${settings.cats.map(c => html`<button type="button" class=${'cat-pick' + (value === c.id ? ' on' : '')} style=${{ '--c': c.color }} onClick=${() => onPick(c.id)}>
+      <span class="cat-ico" style=${{ background: c.color + '22', color: c.color }}>${c.icon}</span><span>${c.name}</span>
+    </button>`)}
+    <button type="button" class="cat-pick add" onClick=${() => setAdding(newCat(settings))}>
+      <span class="cat-ico">＋</span><span>New</span>
+    </button>
+  </div>
+  ${adding && html`<${CatEditor} cat=${adding} s=${s} onClose=${() => setAdding(null)} onSaved=${c => onPick(c.id)} />`}`;
+}
+
+// Categories with a delete button on each row (Settings, and "Edit categories" on the Add screen).
+function CategoryList({ s }) {
+  const { settings } = s;
+  const [edit, setEdit] = useState(null);
+  const [del, setDel] = useState(null);
+  const counts = useMemo(() => {
+    const m = {};
+    for (const e of Object.values(s.entries)) m[e.cat] = (m[e.cat] || 0) + 1;
+    return m;
+  }, [s.entries]);
+  return html`<div class="cat-list">
+    ${settings.cats.map(c => html`<div class="cat-line" key=${c.id}>
+      <button class="cat-row plain" onClick=${() => setEdit(c)}>
+        <span class="cat-ico sm" style=${{ background: c.color + '22', color: c.color }}>${c.icon}</span>
+        <span class="cat-name">${c.name}</span>
+        <span class="muted small">${c.budget > 0 ? money(c.budget, settings.cur, { round: true }) + '/mo' : ''}</span>
+      </button>
+      <button class="icon-btn trash" aria-label=${'Delete ' + c.name} disabled=${settings.cats.length < 2} onClick=${() => setDel(c)}>🗑</button>
+    </div>`)}
+    <button class="btn ghost add-cat" onClick=${() => setEdit(newCat(settings))}>＋ Add category</button>
+    <p class="muted small">Tap a category to rename it or change its icon, color or budget.</p>
+    ${edit && html`<${CatEditor} cat=${edit} s=${s} onClose=${() => setEdit(null)} />`}
+    ${del && html`<${DeleteCat} cat=${del} s=${s} count=${counts[del.id] || 0} onClose=${() => setDel(null)} />`}
+  </div>`;
+}
+
+// Removes a category; its expenses and recurring payments move to another one. Returns an undo function.
+function deleteCategory(s, id, to) {
+  const prevCats = s.settings.cats;
+  const moved = Object.values(s.entries).filter(e => e.cat === id);
+  const rules = Object.values(s.recurring || {}).filter(r => r.cat === id);
+  store.setSettings({ cats: prevCats.filter(c => c.id !== id) });
+  if (moved.length) store.putEntries(moved.map(e => ({ ...e, cat: to })));
+  for (const r of rules) store.putRecurring({ ...r, cat: to });
+  return () => {
+    store.setSettings({ cats: prevCats });
+    if (moved.length) store.putEntries(moved);
+    for (const r of rules) store.putRecurring(r);
+  };
+}
+
+function DeleteCat({ cat, s, count, onClose, onDeleted }) {
+  const others = s.settings.cats.filter(c => c.id !== cat.id);
+  const rules = Object.values(s.recurring || {}).filter(r => r.cat === cat.id).length;
+  const [to, setTo] = useState((others.find(c => c.id === 'other') || others[0])?.id);
+  const go = () => {
+    const undo = deleteCategory(s, cat.id, to);
+    toast(`Deleted ${cat.name}`, { label: 'Undo', fn: undo });
+    onDeleted?.();
+    onClose();
+  };
+  return html`<${Modal} title=${`Delete ${cat.icon} ${cat.name}?`} onClose=${onClose}>
+    <div class="form">
+      ${count + rules > 0
+        ? html`<label>Move its ${count} expense${count === 1 ? '' : 's'}${rules ? ` and ${rules} recurring payment${rules === 1 ? '' : 's'}` : ''} to
+            <select value=${to} onChange=${e => setTo(e.target.value)}>
+              ${others.map(c => html`<option value=${c.id}>${c.icon} ${c.name}</option>`)}
+            </select></label>`
+        : html`<p class="muted">Nothing uses this category yet.</p>`}
+      <button class="btn danger-solid wide" onClick=${go}>Delete category</button>
+      <button class="btn ghost wide" onClick=${onClose}>Cancel</button>
+    </div>
+  </${Modal}>`;
+}
+
+function CatEditor({ cat, s, onClose, onSaved }) {
+  const { settings } = s;
   const [c, setC] = useState({ ...cat });
-  const used = Object.values(s.entries).filter(e => e.cat === cat.id).length;
+  const [del, setDel] = useState(false);
   const idx = settings.cats.findIndex(x => x.id === cat.id);
+  const count = Object.values(s.entries).filter(e => e.cat === cat.id).length;
   const save = () => {
     const { isNew, ...clean } = c;
     clean.name = clean.name.trim() || 'Category';
     clean.icon = [...(clean.icon || '🏷️')].slice(0, 2).join('') || '🏷️';
     const cats = isNew ? [...settings.cats, clean] : settings.cats.map(x => (x.id === c.id ? clean : x));
     store.setSettings({ cats });
+    if (isNew) toast(`Added ${clean.icon} ${clean.name}`);
+    onSaved?.(clean);
     onClose();
   };
   const move = d => {
@@ -627,21 +711,23 @@ function CatEditor({ cat, settings, s, onClose }) {
   };
   return html`<${Modal} title=${cat.isNew ? 'New category' : 'Edit category'} onClose=${onClose}>
     <form class="form" onSubmit=${e => { e.preventDefault(); save(); }}>
-      <div class="two narrow-first">
-        <label>Icon<input class="emoji-in" value=${c.icon} onInput=${e => setC({ ...c, icon: e.target.value })} /></label>
-        <label>Name<input value=${c.name} placeholder="e.g. Coffee" onInput=${e => setC({ ...c, name: e.target.value })} /></label>
+      <label>Name<input value=${c.name} placeholder="e.g. Subscriptions" autoFocus=${!!cat.isNew} onInput=${e => setC({ ...c, name: e.target.value })} /></label>
+      <div class="field-label">Icon <span class="muted">· tap one, or type any emoji</span></div>
+      <div class="icon-pick">
+        ${ICONS.map(i => html`<button type="button" class=${'icon-opt' + (c.icon === i ? ' on' : '')} onClick=${() => setC({ ...c, icon: i })}>${i}</button>`)}
+        <input class="emoji-in" aria-label="Type an emoji" value=${ICONS.includes(c.icon) ? '' : c.icon} placeholder="✍️" onInput=${e => e.target.value && setC({ ...c, icon: e.target.value })} />
       </div>
-      <label>Monthly budget (${settings.cur}, 0 = none)<input inputmode="decimal" value=${c.budget || ''} placeholder="0"
-        onInput=${e => setC({ ...c, budget: parseFloat(e.target.value.replace(/[^\d.]/g, '')) || 0 })} /></label>
       <div class="swatches">${COLORS.map(col => html`<button type="button" aria-label=${'Color ' + col} class=${'swatch' + (c.color === col ? ' on' : '')} style=${{ background: col }} onClick=${() => setC({ ...c, color: col })}></button>`)}</div>
-      <button class="btn primary wide" type="submit">Save</button>
+      <label>Monthly budget (${settings.cur}, optional)<input inputmode="decimal" value=${c.budget || ''} placeholder="No budget"
+        onInput=${e => setC({ ...c, budget: parseFloat(e.target.value.replace(/[^\d.]/g, '')) || 0 })} /></label>
+      <button class="btn primary wide" type="submit">${cat.isNew ? 'Add category' : 'Save'}</button>
       ${!cat.isNew && html`<div class="row-gap">
         <button type="button" class="btn ghost" disabled=${idx === 0} onClick=${() => move(-1)}>↑ Up</button>
         <button type="button" class="btn ghost" disabled=${idx === settings.cats.length - 1} onClick=${() => move(1)}>↓ Down</button>
-        <${Confirm} label="Delete" confirmLabel=${used ? `Delete? ${used} expense${used === 1 ? '' : 's'} become "Uncategorized"` : 'Tap again to delete'}
-          onConfirm=${() => { store.setSettings({ cats: settings.cats.filter(x => x.id !== cat.id) }); onClose(); }} />
+        <button type="button" class="btn danger ghost" disabled=${settings.cats.length < 2} onClick=${() => setDel(true)}>🗑 Delete</button>
       </div>`}
     </form>
+    ${del && html`<${DeleteCat} cat=${cat} s=${s} count=${count} onClose=${() => setDel(false)} onDeleted=${onClose} />`}
   </${Modal}>`;
 }
 
@@ -716,12 +802,12 @@ function RecurringPage({ s, onClose }) {
         <span class="cat-ico" style=${{ background: c.color + '22', color: c.color }}>${c.icon}</span>
         <span class="entry-main">
           <span class="entry-title">${r.name}</span>
-          <span class="entry-sub">${EVERY[r.every]} · ${r.active ? 'next ' + shortDate(next) : 'paused'}</span>
+          <span class="entry-sub">${ruleLabel(r)} · ${r.active ? 'next ' + shortDate(next) : 'paused'}</span>
         </span>
         <span class="amt">${money(r.amount, r.cur)}</span>
       </button>`;
     })}
-    <div class="save-bar"><button class="btn primary wide" onClick=${() => setEdit({ isNew: true, name: '', amount: '', cur: base, cat: defaultCat, every: 'month', start: today(), active: true })}>＋ Add recurring payment</button></div>
+    <div class="save-bar"><button class="btn primary wide" onClick=${() => setEdit({ isNew: true, name: '', amount: '', cur: base, cat: defaultCat, every: 'month', n: 1, start: today(), active: true })}>＋ Add recurring payment</button></div>
     ${edit && html`<${RuleEditor} rule=${edit} s=${s} onClose=${() => setEdit(null)} />`}
   </div>`;
 }
@@ -733,7 +819,7 @@ function RuleEditor({ rule, s, onClose }) {
   const [amount, setAmount] = useState(rule.amount === '' ? '' : String(rule.amount));
   const [cur, setCur] = useState(rule.cur);
   const [cat, setCat] = useState(rule.cat);
-  const [every, setEvery] = useState(rule.every);
+  const [plan, setPlan] = useState(planKey(rule.every, rule.n));
   const firstNext = isNew ? rule.start : nextDate(rule);
   const [date, setDate] = useState(firstNext);
   const [active, setActive] = useState(rule.active);
@@ -746,17 +832,18 @@ function RuleEditor({ rule, s, onClose }) {
   function save() {
     setTried(true);
     if (!valid) return;
-    const r = { ...rule, name: name.trim(), amount: roundAmount(num, cur), cur, cat, every, active };
+    const { every, n } = PLAN[plan];
+    const r = { ...rule, name: name.trim(), amount: roundAmount(num, cur), cur, cat, every, n, active };
     delete r.isNew;
     if (isNew) Object.assign(r, { id: uid(), start: date, last: null, created: Date.now() });
     else {
       // New schedule: payments continue from the chosen next date.
-      if (date !== firstNext || every !== rule.every) Object.assign(r, { start: date, last: isoDateOffset(date, -1) });
+      if (date !== firstNext || plan !== planKey(rule.every, rule.n)) Object.assign(r, { start: date, last: isoDateOffset(date, -1) });
       // Resuming after a pause doesn't add the payments that were skipped.
       if (active && !rule.active && (!r.last || r.last < yesterday)) r.last = r.start <= yesterday ? yesterday : r.last;
     }
     store.putRecurring(r);
-    toast(isNew ? `🔁 ${r.name} added · ${EVERY[every].toLowerCase()}` : 'Saved');
+    toast(isNew ? `🔁 ${r.name} added · ${PLAN[plan].label.toLowerCase()}` : 'Saved');
     onClose();
   }
 
@@ -771,17 +858,13 @@ function RuleEditor({ rule, s, onClose }) {
         </select>
         <input class="amount-input" inputmode="decimal" placeholder="0" value=${amount} onInput=${e => setAmount(e.target.value)} aria-label="Amount" />
       </div>
-      <div class="seg three">
-        ${Object.entries(EVERY).map(([k, l]) => html`<button type="button" class=${every === k ? 'on' : ''} onClick=${() => setEvery(k)}>${l}</button>`)}
+      <div class="chips plan">
+        ${PLANS.map(([e, n, l]) => html`<button type="button" class=${'chip' + (plan === planKey(e, n) ? ' on' : '')} onClick=${() => setPlan(planKey(e, n))}>${l}</button>`)}
       </div>
       <label>${isNew ? 'First payment' : 'Next payment'}<input type="date" value=${date} onInput=${e => setDate(e.target.value || today())} /></label>
       ${isNew && date < today() && html`<p class="muted small">Payments from this date up to today are added now.</p>`}
       <div class=${'section-label' + (tried && !cat ? ' neg' : '')}>Category</div>
-      <div class="cat-grid">
-        ${settings.cats.map(c => html`<button type="button" class=${'cat-pick' + (cat === c.id ? ' on' : '')} style=${{ '--c': c.color }} onClick=${() => setCat(c.id)}>
-          <span class="cat-ico" style=${{ background: c.color + '22', color: c.color }}>${c.icon}</span><span>${c.name}</span>
-        </button>`)}
-      </div>
+      <${CatGrid} s=${s} value=${cat} onPick=${setCat} />
       ${!isNew && html`<label class="switch"><input type="checkbox" checked=${active} onChange=${e => setActive(e.target.checked)} />
         <span>Active (turn off to pause or stop it)</span></label>`}
       ${tried && !valid && html`<p class="neg small">${!name.trim() ? 'Give it a name' : !(num > 0) ? 'Type the amount' : 'Pick a category'}</p>`}
@@ -796,7 +879,7 @@ function monthlyCost(rules, base, fx) {
   let total = 0;
   const unconverted = {};
   for (const r of rules) {
-    const m = r.amount * PER_MONTH[r.every], v = convert(m, r.cur, base, fx);
+    const m = r.amount * perMonth(r), v = convert(m, r.cur, base, fx);
     if (v === null) unconverted[r.cur] = (unconverted[r.cur] || 0) + m; else total += v;
   }
   return { total, extra: Object.keys(unconverted).length ? ' + ' + moneyMix(unconverted) : '' };
@@ -819,7 +902,7 @@ function App() {
     if (isTab) { setTab(route); pushedOverlay = false; }
     else if (!overlay) location.replace('#home');
   }, [route]);
-  useEffect(() => { document.body.classList.toggle('lock', !!overlay); }, [overlay]);
+  useEffect(() => { scrollTo(0, 0); }, [overlay]);
 
   const startScan = () => {
     fileRef.current.value = '';

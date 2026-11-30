@@ -1,11 +1,16 @@
 // Recurring payments (subscriptions like Discord or Grammarly).
-// A rule: {id, name, amount, cur, cat, every: 'week'|'month'|'year', start: 'YYYY-MM-DD', last: date|null, active, created}
+// A rule: {id, name, amount, cur, cat, every: 'week'|'month'|'year', n: months between payments (monthly rules),
+//          start: 'YYYY-MM-DD', last: date|null, active, created}
 // `last` is the newest payment date already added. Payments are added on their due date with the id
 // "r-<rule>-<date>", so the phone and the PC can both add them without making duplicates.
 import { isoDate, parseISO } from './util.js';
 
-export const EVERY = { week: 'Weekly', month: 'Monthly', year: 'Yearly' };
-export const PER_MONTH = { week: 52 / 12, month: 1, year: 1 / 12 };
+// Repeat choices offered in the app: [every, n, label]
+export const PLANS = [['week', 1, 'Weekly'], ['month', 1, 'Monthly'], ['month', 3, 'Every 3 months'], ['month', 6, 'Every 6 months'], ['year', 1, 'Yearly']];
+export const planKey = (every, n = 1) => every + (every === 'month' && n > 1 ? n : '');
+export const PLAN = Object.fromEntries(PLANS.map(([every, n, label]) => [planKey(every, n), { every, n, label }]));
+export const ruleLabel = r => PLAN[planKey(r.every, r.n)]?.label || (r.every === 'month' ? `Every ${r.n} months` : r.every);
+export const perMonth = r => (r.every === 'week' ? 52 / 12 : r.every === 'year' ? 1 / 12 : 1 / (r.n || 1));
 
 const dim = (y, m) => new Date(y, m + 1, 0).getDate(); // days in month (m is 0-based)
 
@@ -13,7 +18,7 @@ const dim = (y, m) => new Date(y, m + 1, 0).getDate(); // days in month (m is 0-
 export function occurrence(r, n) {
   const s = parseISO(r.start);
   if (r.every === 'week') return isoDate(new Date(s.getFullYear(), s.getMonth(), s.getDate() + 7 * n));
-  const months = r.every === 'year' ? 12 * n : n;
+  const months = r.every === 'year' ? 12 * n : n * (r.n || 1);
   const y = s.getFullYear() + Math.floor((s.getMonth() + months) / 12), m = (s.getMonth() + months) % 12;
   return isoDate(new Date(y, m, Math.min(s.getDate(), dim(y, m)))); // 31st -> last day of shorter months
 }

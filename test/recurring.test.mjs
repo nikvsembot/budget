@@ -1,4 +1,4 @@
-import { occurrence, dueDates, nextDate, addDue } from '../js/recurring.js';
+import { occurrence, dueDates, nextDate, addDue, perMonth, ruleLabel } from '../js/recurring.js';
 let fail = 0;
 const eq = (name, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); if (!ok) fail++; console.log(ok ? 'ok  ' : 'FAIL', name, ok ? '' : `got ${JSON.stringify(got)} want ${JSON.stringify(want)}`); };
 
@@ -14,6 +14,10 @@ eq('nothing due', dueDates({ ...discord, last: '2026-11-05' }, '2026-11-30'), []
 eq('next date', nextDate({ ...discord, last: '2026-11-05' }), '2026-12-05');
 eq('new rule, start in future', dueDates({ id: 'x', every: 'month', start: '2026-12-10', last: null }, '2026-11-30'), []);
 
+eq('every 6 months from 31 Aug', [0, 1, 2].map(n => occurrence({ every: 'month', n: 6, start: '2026-08-31' }, n)), ['2026-08-31', '2027-02-28', '2027-08-31']);
+eq('every 3 months', [0, 1, 4].map(n => occurrence({ every: 'month', n: 3, start: '2026-11-15' }, n)), ['2026-11-15', '2027-02-15', '2027-11-15']);
+eq('6-month due dates', dueDates({ every: 'month', n: 6, start: '2025-12-01', last: '2025-12-01' }, '2026-11-30'), ['2026-06-01']);
+eq('labels and monthly cost', [ruleLabel({ every: 'month', n: 6 }), ruleLabel({ every: 'month' }), perMonth({ every: 'month', n: 6 })], ['Every 6 months', 'Monthly', 1 / 6]);
 // addDue: adds missing payments once, with stable ids, and moves `last`
 const store = {
   state: { entries: { 'r-d-2026-10-05': { id: 'r-d-2026-10-05', amount: 999 } }, recurring: { d: { ...discord, name: 'Discord', amount: 1200, cur: 'JPY', cat: 'fun', active: true }, p: { id: 'p', every: 'month', start: '2026-01-01', last: null, active: false } } },
