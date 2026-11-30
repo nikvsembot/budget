@@ -70,9 +70,31 @@ def main():
         check(f'Grammarly added today {[(e["date"], e["amount"], e["cur"]) for e in g]}', len(g) == 1 and g[0]['date'] == today.isoformat() and g[0]['cur'] == 'USD')
         page.screenshot(path=f'{OUT}/r4-recurring-page.png')
 
+        # 3b. Payment on the last day of every month
+        import calendar
+        eom = dt.date(today.year, today.month, calendar.monthrange(today.year, today.month)[1])
+        page.click('.save-bar .btn')
+        page.fill('.modal input[placeholder="e.g. Discord Nitro"]', 'Month-end sub')
+        page.fill('.modal .amount-input', '980')
+        page.fill('.modal input[type=date]', eom.isoformat())
+        check('last-day option is on by itself for a month-end date', page.is_checked('.modal .switch.lastday input'))
+        page.screenshot(path=f'{OUT}/r3b-last-day.png')
+        page.click('.modal .btn.primary')
+        time.sleep(0.8)
+        me = [r for r in rules() if r['name'] == 'Month-end sub'][0]
+        check('rule saved as last day of month', me.get('eom') is True)
+        check('list shows "last day"', 'last day' in page.inner_text('.editor .entry:has-text("Month-end sub")'))
+        # switching it on for a mid-month payment moves the date to the month's end
+        page.click('.editor .entry:has-text("Grammarly")')
+        page.click('.modal .chips.plan .chip:has-text("Monthly")')
+        page.check('.modal .switch.lastday input')
+        d = page.input_value('.modal input[type=date]')
+        check(f'date moved to month end ({d})', d.endswith(('-28', '-29', '-30', '-31')))
+        page.click('.modal .icon-btn[aria-label=Close]')
+
         # 4. Pause Discord
         page.click('.editor .entry:has-text("Discord Nitro")')
-        page.uncheck('.modal .switch input')
+        page.uncheck('.modal .switch:not(.lastday) input')
         page.click('.modal .btn.primary')
         time.sleep(0.5)
         d = [r for r in rules() if r['name'] == 'Discord Nitro'][0]

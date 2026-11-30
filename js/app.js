@@ -4,13 +4,13 @@ import { sync, initSync, signIn, signOutUser } from './sync.js';
 import { photos } from './photos.js';
 import { getRates, onRates, convert } from './fx.js';
 import { prepare, recognize, warmUp } from './ocr.js';
-import { PLAN, PLANS, planKey, ruleLabel, perMonth, nextDate, addDue } from './recurring.js';
+import { PLAN, PLANS, planKey, ruleLabel, ruleWhen, perMonth, nextDate, addDue, isLastDay, endOfMonth } from './recurring.js';
 import {
   uid, today, isoDate as isoDateStr, monthOf, monthLabel, shiftMonth, dayLabel, shortDate, parseISO,
   CURRENCIES, CUR, money, moneyMix, sumByCur, roundAmount,
 } from './util.js';
 
-const VERSION = '1.2.0';
+const VERSION = '1.2.1';
 const TABS = ['home', 'receipts', 'settings'];
 
 // ---------- hooks ----------
@@ -351,6 +351,7 @@ function Editor({ route, file, s, onDone }) {
   const rule = existing?.rec ? s.recurring?.[existing.rec] : null;
   const [repeat, setRepeat] = useState(null); // null or a PLAN key: 'week' | 'month' | 'month3' | 'month6' | 'year'
   const [manageCats, setManageCats] = useState(false);
+  const [eomPick, setEomPick] = useState(null); // null = automatic (on when the date is a month's last day)
   const [rc, setRc] = useState(existing?.rc || null);
   const [batch, setBatch] = useState(existing?.batch || '');
   const [photo, setPhoto] = useState(null); // Blob
@@ -419,7 +420,8 @@ function Editor({ route, file, s, onDone }) {
     };
     store.putEntry(e);
     // The rule starts at this payment; later payments are added on their dates (and right away if already past).
-    if (rid) store.putRecurring({ id: rid, name: e.note || catOf(settings, cat).name, amount: e.amount, cur, cat, every: PLAN[repeat].every, n: PLAN[repeat].n, start: date, last: date, active: true, created: Date.now() });
+    const eomOn = !!repeat && PLAN[repeat].every === 'month' && (eomPick ?? isLastDay(date));
+    if (rid) store.putRecurring({ id: rid, name: e.note || catOf(settings, cat).name, amount: e.amount, cur, cat, every: PLAN[repeat].every, n: PLAN[repeat].n, eom: eomOn, start: date, last: eomOn ? endOfMonth(date) : date, active: true, created: Date.now() });
     if (photoChanged) photo ? photos.put(e.id, photo) : photos.del(e.id);
     toast((existing ? 'Saved' : `Added ${money(e.amount, cur)} · ${catOf(settings, cat).name}`) + (rid ? ` · repeats ${PLAN[repeat].label.toLowerCase()}` : ''));
     onDone();
@@ -502,15 +504,17 @@ function Editor({ route, file, s, onDone }) {
         ${batches.map(b => html`<option value=${b.id}>${b.name} (${shortDate(b.date)})</option>`)}
       </select></label>`}
 
-    ${rule ? html`<div class="rec-info">🔁 ${ruleLabel(rule)} payment “${rule.name}”${rule.active ? ` · next ${shortDate(nextDate(rule))}` : ' · paused'}
+    ${rule ? html`<div class="rec-info">🔁 ${ruleWhen(rule)} payment “${rule.name}”${rule.active ? ` · next ${shortDate(nextDate(rule))}` : ' · paused'}
         <button class="link" onClick=${() => location.replace('#recurring')}>Manage</button></div>`
       : html`<div class="section-label">Repeats</div>
       <div class="chips plan">
         ${[[null, 'Once'], ...PLANS.map(([e, n, l]) => [planKey(e, n), l])].map(([k, l]) => html`<button class=${'chip' + (repeat === k ? ' on' : '')} onClick=${() => setRepeat(k)}>${l}</button>`)}
       </div>
+      ${repeat && PLAN[repeat].every === 'month' && html`<${LastDayToggle} on=${eomPick ?? isLastDay(date)} date=${date}
+        onChange=${on => { setEomPick(on); if (on) setDate(endOfMonth(date)); }} />`}
       ${repeat && html`<p class="muted small hint">Added automatically ${repeat === 'week' ? 'every week'
         : repeat === 'year' ? `every year on ${shortDate(date)}`
-        : `${PLAN[repeat].label.toLowerCase()} on day ${+date.slice(8)}`}${date < today() ? '. Payments after this date up to today are added too.' : '.'} Change or stop it anytime in Settings → Recurring payments.</p>`}`}
+        : `${PLAN[repeat].label.toLowerCase()} ${(eomPick ?? isLastDay(date)) ? 'on the last day of the month' : `on day ${+date.slice(8)}`}`}${date < today() ? '. Payments after this date up to today are added too.' : '.'} Change or stop it anytime in Settings → Recurring payments.</p>`}`}
 
     ${existing && html`<div class="row-gap danger-zone">
       <${Confirm} label="Delete" confirmLabel="Tap again to delete" onConfirm=${() => {
@@ -802,7 +806,7 @@ function RecurringPage({ s, onClose }) {
         <span class="cat-ico" style=${{ background: c.color + '22', color: c.color }}>${c.icon}</span>
         <span class="entry-main">
           <span class="entry-title">${r.name}</span>
-          <span class="entry-sub">${ruleLabel(r)} · ${r.active ? 'next ' + shortDate(next) : 'paused'}</span>
+          <span class="entry-sub">${ruleWhen(r)} · ${r.active ? 'next ' + shortDate(next) : 'paused'}</span>
         </span>
         <span class="amt">${money(r.amount, r.cur)}</span>
       </button>`;
@@ -810,6 +814,13 @@ function RecurringPage({ s, onClose }) {
     <div class="save-bar"><button class="btn primary wide" onClick=${() => setEdit({ isNew: true, name: '', amount: '', cur: base, cat: defaultCat, every: 'month', n: 1, start: today(), active: true })}>＋ Add recurring payment</button></div>
     ${edit && html`<${RuleEditor} rule=${edit} s=${s} onClose=${() => setEdit(null)} />`}
   </div>`;
+}
+
+function LastDayToggle({ on, onChange }) {
+  return html`<label class=${'switch lastday' + (on ? ' on' : '')}>
+    <input type="checkbox" checked=${on} onChange=${e => onChange(e.target.checked)} />
+    <span><b>Last day of the month</b><small>Moves with the month: 31 Jan, 28 Feb, 31 Mar, 30 Apr…</small></span>
+  </label>`;
 }
 
 function RuleEditor({ rule, s, onClose }) {
@@ -823,9 +834,11 @@ function RuleEditor({ rule, s, onClose }) {
   const firstNext = isNew ? rule.start : nextDate(rule);
   const [date, setDate] = useState(firstNext);
   const [active, setActive] = useState(rule.active);
+  const [eomPick, setEomPick] = useState(isNew ? null : !!rule.eom);
   const [tried, setTried] = useState(false);
   const num = parseFloat(String(amount).replace(/[^\d.,]/g, '').replace(',', '.'));
   const valid = num > 0 && cat && name.trim();
+  const monthly = PLAN[plan].every === 'month', eom = monthly && (eomPick ?? isLastDay(date));
   const curOptions = [...new Set([...settings.curs, settings.cur, cur])];
   const yesterday = isoDateOffset(today(), -1);
 
@@ -833,12 +846,12 @@ function RuleEditor({ rule, s, onClose }) {
     setTried(true);
     if (!valid) return;
     const { every, n } = PLAN[plan];
-    const r = { ...rule, name: name.trim(), amount: roundAmount(num, cur), cur, cat, every, n, active };
+    const r = { ...rule, name: name.trim(), amount: roundAmount(num, cur), cur, cat, every, n, eom, active };
     delete r.isNew;
     if (isNew) Object.assign(r, { id: uid(), start: date, last: null, created: Date.now() });
     else {
       // New schedule: payments continue from the chosen next date.
-      if (date !== firstNext || plan !== planKey(rule.every, rule.n)) Object.assign(r, { start: date, last: isoDateOffset(date, -1) });
+      if (date !== firstNext || plan !== planKey(rule.every, rule.n) || eom !== !!rule.eom) Object.assign(r, { start: date, last: isoDateOffset(date, -1) });
       // Resuming after a pause doesn't add the payments that were skipped.
       if (active && !rule.active && (!r.last || r.last < yesterday)) r.last = r.start <= yesterday ? yesterday : r.last;
     }
@@ -862,6 +875,7 @@ function RuleEditor({ rule, s, onClose }) {
         ${PLANS.map(([e, n, l]) => html`<button type="button" class=${'chip' + (plan === planKey(e, n) ? ' on' : '')} onClick=${() => setPlan(planKey(e, n))}>${l}</button>`)}
       </div>
       <label>${isNew ? 'First payment' : 'Next payment'}<input type="date" value=${date} onInput=${e => setDate(e.target.value || today())} /></label>
+      ${monthly && html`<${LastDayToggle} on=${eom} date=${date} onChange=${on => { setEomPick(on); if (on) setDate(endOfMonth(date)); }} />`}
       ${isNew && date < today() && html`<p class="muted small">Payments from this date up to today are added now.</p>`}
       <div class=${'section-label' + (tried && !cat ? ' neg' : '')}>Category</div>
       <${CatGrid} s=${s} value=${cat} onPick=${setCat} />

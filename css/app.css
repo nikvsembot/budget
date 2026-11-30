@@ -216,3 +216,11 @@ input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--acc); flex
 .btn.danger-solid { background: var(--neg); color: #2b0b0b; border-color: transparent; }
 .chips.plan .chip { padding: 10px 14px; font-size: 14.5px; font-weight: 550; }
 .chips.plan .chip.on { font-weight: 650; }
+.switch.lastday { margin-top: 10px; padding: 11px 12px; border-radius: 13px; background: var(--s1); border: 1px solid var(--line); }
+.switch.lastday.on { border-color: #2f5546; background: #13221d; }
+.switch.lastday span { display: flex; flex-direction: column; }
+.switch.lastday small { color: var(--mut); font-size: 12.5px; }
+.modal .switch.lastday { margin-top: 0; }
+.form label.switch { flex-direction: row; align-items: center; gap: 12px; color: var(--tx); font-size: 14px; }
+.form input[type=checkbox], .field input[type=checkbox] { width: 22px; height: 22px; min-height: 0; padding: 0; flex: none; }
+.form label.switch span { flex: 1; }

@@ -1,6 +1,6 @@
 // Recurring payments (subscriptions like Discord or Grammarly).
 // A rule: {id, name, amount, cur, cat, every: 'week'|'month'|'year', n: months between payments (monthly rules),
-//          start: 'YYYY-MM-DD', last: date|null, active, created}
+//          eom: true = always on the last day of the month (28/29/30/31), start: 'YYYY-MM-DD', last: date|null, active, created}
 // `last` is the newest payment date already added. Payments are added on their due date with the id
 // "r-<rule>-<date>", so the phone and the PC can both add them without making duplicates.
 import { isoDate, parseISO } from './util.js';
@@ -20,8 +20,13 @@ export function occurrence(r, n) {
   if (r.every === 'week') return isoDate(new Date(s.getFullYear(), s.getMonth(), s.getDate() + 7 * n));
   const months = r.every === 'year' ? 12 * n : n * (r.n || 1);
   const y = s.getFullYear() + Math.floor((s.getMonth() + months) / 12), m = (s.getMonth() + months) % 12;
-  return isoDate(new Date(y, m, Math.min(s.getDate(), dim(y, m)))); // 31st -> last day of shorter months
+  const day = r.every === 'month' && r.eom ? dim(y, m) : Math.min(s.getDate(), dim(y, m)); // 31st -> last day of shorter months
+  return isoDate(new Date(y, m, day));
 }
+
+export const isLastDay = iso => { const d = parseISO(iso); return d.getDate() === dim(d.getFullYear(), d.getMonth()); };
+export const endOfMonth = iso => { const d = parseISO(iso); return isoDate(new Date(d.getFullYear(), d.getMonth(), dim(d.getFullYear(), d.getMonth()))); };
+export const ruleWhen = r => ruleLabel(r) + (r.every === 'month' && r.eom ? ', last day' : '');
 
 // Payment dates after `last` up to and including `upto`.
 export function dueDates(r, upto) {
