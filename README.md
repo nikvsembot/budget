@@ -14,7 +14,8 @@ A phone-first web app (installable on Android from Chrome, also works on a PC):
   added by itself on its date (missed ones are filled in when the app is next opened); they can be paused or deleted.
   Payment ids are `r-<rule>-<date>`, so the phone and the PC never add the same payment twice.
   Payments still to come this month show faintly on the Budget tab ("＋ ¥3,600 to be paid", dashed rows,
-  striped part of the bars), with what's left of the budget after them.
+  striped part of the bars). Expenses dated after today count as *to be paid*, not *spent*, and the
+  "left" amount is budget − spent − to be paid.
 - **Categories** — add one right from the Add screen (＋ New), pick an icon from a grid, and delete from the list;
   a deleted category's expenses and recurring payments move to a category you choose (with Undo).
 - **Budget** — monthly totals per category, optional monthly budgets, several currencies

@@ -10,7 +10,7 @@ import {
   CURRENCIES, CUR, money, moneyMix, sumByCur, roundAmount,
 } from './util.js';
 
-const VERSION = '1.3.0';
+const VERSION = '1.3.1';
 const TABS = ['home', 'receipts', 'settings'];
 
 // ---------- hooks ----------
@@ -116,9 +116,13 @@ function Home({ s, month, setMonth, onEdit }) {
   const fx = useRates(base);
   const [filter, setFilter] = useState(null);
 
-  const list = useMemo(() => Object.values(s.entries)
+  const t = today();
+  const all = useMemo(() => Object.values(s.entries)
     .filter(e => monthOf(e.date) === month)
     .sort((a, b) => b.date.localeCompare(a.date) || (b.created || 0) - (a.created || 0)), [s.entries, month]);
+  // Spent = dated today or earlier. Anything dated later (e.g. a subscription added ahead) is "to be paid".
+  const list = useMemo(() => all.filter(e => e.date <= t), [all, t]);
+  const future = useMemo(() => all.filter(e => e.date > t), [all, t]);
 
   const stats = useMemo(() => {
     let total = 0;
@@ -133,10 +137,15 @@ function Home({ s, month, setMonth, onEdit }) {
     return { total, byCat, unconverted: sumByCur(unconverted), other: sumByCur(converted) };
   }, [list, fx, base]);
 
-  // Recurring payments still to come in this month (from today on), shown faintly.
+  // Still to be paid this month, shown faintly: expenses dated after today, plus recurring payments
+  // that come due later this month and haven't been added yet.
   const up = useMemo(() => {
-    const t = today(), start = month + '-01', end = endOfMonth(start);
-    const items = end < t ? [] : upcoming(s, start > t ? start : t, end);
+    const start = month + '-01', end = endOfMonth(start);
+    const due = end < t ? [] : upcoming(s, start > t ? start : t, end)
+      .map(p => ({ id: p.id, date: p.date, amount: p.amount, cur: p.cur, cat: p.cat, name: p.r.name, rule: p.r }));
+    const ahead = future.map(e => ({ id: e.id, date: e.date, amount: e.amount, cur: e.cur, cat: e.cat,
+      name: e.note || catOf(settings, e.cat).name, rule: e.rec ? s.recurring?.[e.rec] : null, entry: e }));
+    const items = [...ahead, ...due].sort((a, b) => a.date.localeCompare(b.date));
     let total = 0;
     const byCat = {}, unconverted = [];
     for (const p of items) {
@@ -147,7 +156,7 @@ function Home({ s, month, setMonth, onEdit }) {
     }
     const left = Object.keys(sumByCur(unconverted)).length ? ' + ' + moneyMix(sumByCur(unconverted)) : '';
     return { items, total, byCat, extra: left };
-  }, [s.recurring, s.entries, month, fx, base]);
+  }, [s.recurring, s.entries, future, month, fx, base, settings, t]);
 
   const catRows = useMemo(() => [...new Set([...Object.keys(stats.byCat), ...Object.keys(up.byCat)])]
     .map(id => ({ c: catOf(settings, id), v: stats.byCat[id] || 0, u: up.byCat[id] || 0 }))
@@ -188,15 +197,13 @@ function Home({ s, month, setMonth, onEdit }) {
       <div class="hero-total">${money(stats.total, base, { round: true })}</div>
       ${Object.keys(stats.other).length > 0 && html`<div class="hero-sub">incl. ${moneyMix(stats.other)} converted to ${base}</div>`}
       ${Object.keys(stats.unconverted).length > 0 && html`<div class="hero-sub">+ ${moneyMix(stats.unconverted)} (converts when online)</div>`}
-      ${up.items.length > 0 && html`<div class="hero-up">＋ ${money(up.total, base, { round: true })}${up.extra} to be paid · ${up.items.length} recurring</div>`}
+      ${up.items.length > 0 && html`<div class="hero-up">＋ ${money(up.total, base, { round: true })}${up.extra} to be paid · ${up.items.length} payment${up.items.length === 1 ? '' : 's'}</div>`}
       ${budget > 0 && html`
         <div class="bar big"><i style=${{ width: pct(stats.total, budget) + '%' }} class=${stats.total > budget ? 'over' : ''}></i>${up.total > 0 && html`<i class="up" style=${{ width: Math.min(100 - pct(stats.total, budget), pct(up.total, budget)) + '%' }}></i>`}</div>
-        <div class="hero-sub">${stats.total > budget
-          ? html`<b class="neg">${money(stats.total - budget, base, { round: true })} over</b> the ${money(budget, base, { round: true })} budget`
-          : html`<b>${money(budget - stats.total, base, { round: true })} left</b> of ${money(budget, base, { round: true })}${thisMonth ? ` · ${daysLeft} day${daysLeft === 1 ? '' : 's'} to go` : ''}`}</div>
-        ${up.total > 0 && stats.total <= budget && html`<div class="hero-up small">${budget - stats.total - up.total >= 0
-          ? `${money(budget - stats.total - up.total, base, { round: true })} left after recurring payments`
-          : `${money(stats.total + up.total - budget, base, { round: true })} over after recurring payments`}</div>`}`}
+        <div class="hero-sub">${stats.total + up.total > budget
+          ? html`<b class="neg">${money(stats.total + up.total - budget, base, { round: true })} over</b> the ${money(budget, base, { round: true })} budget`
+          : html`<b>${money(budget - stats.total - up.total, base, { round: true })} left</b> of ${money(budget, base, { round: true })}${thisMonth ? ` · ${daysLeft} day${daysLeft === 1 ? '' : 's'} to go` : ''}`}</div>
+        ${up.total > 0 && html`<div class="hero-up small">counting ${money(up.total, base, { round: true })} still to be paid</div>`}`}
     </section>
 
     ${pending.length > 0 && html`<a class="pending-chip" href="#receipts">
@@ -227,10 +234,11 @@ function Home({ s, month, setMonth, onEdit }) {
       <div class="day-head"><span>To be paid ${thisMonth ? 'this month' : 'in ' + monthLabel(month).split(' ')[0]}</span><span>${moneyMix(sumByCur(upShown))}</span></div>
       ${upShown.map(p => {
         const c = catOf(settings, p.cat);
-        return html`<button class="entry ghost" key=${p.id} onClick=${() => openOverlay('recurring')}>
+        return html`<button class="entry ghost" key=${p.id} onClick=${() => (p.entry ? onEdit(p.id) : openOverlay('recurring'))}>
           <span class="cat-ico" style=${{ background: c.color + '22', color: c.color }}>${c.icon}</span>
-          <span class="entry-main"><span class="entry-title">${p.r.name}</span><span class="entry-sub">${dayLabel(p.date)} · ${ruleWhen(p.r)}</span></span>
-          <span class="badge rec">🔁</span>
+          <span class="entry-main"><span class="entry-title">${p.name}</span><span class="entry-sub">${dayLabel(p.date)}${p.rule ? ' · ' + ruleWhen(p.rule) : ''}</span></span>
+          ${(p.rule || p.entry?.rec) && html`<span class="badge rec">🔁</span>`}
+          ${p.entry && html`<${ReceiptBadge} e=${p.entry} />`}
           <span class="amt">${money(p.amount, p.cur)}</span>
         </button>`;
       })}
