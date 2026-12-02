@@ -10,8 +10,9 @@ import {
   CURRENCIES, CUR, money, moneyMix, sumByCur, roundAmount,
 } from './util.js';
 
-const VERSION = '1.3.1';
+const VERSION = '1.4.0';
 const TABS = ['home', 'receipts', 'settings'];
+const isCash = e => e.pay === 'cash'; // cash is tracked apart from card spending and the budget
 
 // ---------- hooks ----------
 function useStore() {
@@ -104,6 +105,7 @@ function EntryRow({ e, settings, onClick, right }) {
       <span class="entry-sub">${e.note ? c.name : ''}${right ? (e.note ? ' · ' : '') + shortDate(e.date) : ''}</span>
     </span>
     ${e.rec && html`<span class="badge rec" title="Recurring payment">🔁</span>`}
+    ${isCash(e) && html`<span class="badge cash" title="Paid in cash">💴</span>`}
     <${ReceiptBadge} e=${e} />
     <span class="amt">${money(e.amount, e.cur)}</span>
   </button>`;
@@ -115,14 +117,18 @@ function Home({ s, month, setMonth, onEdit }) {
   const base = settings.cur;
   const fx = useRates(base);
   const [filter, setFilter] = useState(null);
+  const [cashOnly, setCashOnly] = useState(false);
 
   const t = today();
   const all = useMemo(() => Object.values(s.entries)
     .filter(e => monthOf(e.date) === month)
     .sort((a, b) => b.date.localeCompare(a.date) || (b.created || 0) - (a.created || 0)), [s.entries, month]);
-  // Spent = dated today or earlier. Anything dated later (e.g. a subscription added ahead) is "to be paid".
-  const list = useMemo(() => all.filter(e => e.date <= t), [all, t]);
-  const future = useMemo(() => all.filter(e => e.date > t), [all, t]);
+  // Spent = card payments dated today or earlier. Card payments dated later (e.g. a subscription added
+  // ahead) are "to be paid". Cash is counted on its own and never in the budget.
+  const list = useMemo(() => all.filter(e => e.date <= t && !isCash(e)), [all, t]);
+  const future = useMemo(() => all.filter(e => e.date > t && !isCash(e)), [all, t]);
+  const cash = useMemo(() => all.filter(isCash), [all]);
+  const cashToHandIn = cash.filter(e => e.rc === 'pending').length;
 
   const stats = useMemo(() => {
     let total = 0;
@@ -141,7 +147,7 @@ function Home({ s, month, setMonth, onEdit }) {
   // that come due later this month and haven't been added yet.
   const up = useMemo(() => {
     const start = month + '-01', end = endOfMonth(start);
-    const due = end < t ? [] : upcoming(s, start > t ? start : t, end)
+    const due = end < t ? [] : upcoming(s, start > t ? start : t, end).filter(p => p.r.pay !== 'cash')
       .map(p => ({ id: p.id, date: p.date, amount: p.amount, cur: p.cur, cat: p.cat, name: p.r.name, rule: p.r }));
     const ahead = future.map(e => ({ id: e.id, date: e.date, amount: e.amount, cur: e.cur, cat: e.cat,
       name: e.note || catOf(settings, e.cat).name, rule: e.rec ? s.recurring?.[e.rec] : null, entry: e }));
@@ -170,7 +176,8 @@ function Home({ s, month, setMonth, onEdit }) {
     const next = rules.map(r => ({ r, d: nextDate(r) })).sort((a, b) => a.d.localeCompare(b.d))[0];
     return { n: rules.length, monthly, next };
   }, [s.recurring, fx, base]);
-  const shown = filter ? list.filter(e => e.cat === filter) : list;
+  const dayList = all.filter(e => e.date <= t || isCash(e));
+  const shown = cashOnly ? dayList.filter(isCash) : filter ? dayList.filter(e => e.cat === filter) : dayList;
   const groups = [];
   for (const e of shown) {
     const g = groups[groups.length - 1];
@@ -181,7 +188,7 @@ function Home({ s, month, setMonth, onEdit }) {
   const budget = settings.budget || 0;
   const daysLeft = thisMonth ? new Date(+month.slice(0, 4), +month.slice(5, 7), 0).getDate() - new Date().getDate() + 1 : 0;
   const maxCat = Math.max(1, ...catRows.map(x => x.v + x.u));
-  const upShown = filter ? up.items.filter(p => p.cat === filter) : up.items;
+  const upShown = cashOnly ? [] : filter ? up.items.filter(p => p.cat === filter) : up.items;
   const pct = (v, of) => Math.max(0, Math.min(100, (v / of) * 100));
 
   return html`<div class="page">
@@ -206,6 +213,12 @@ function Home({ s, month, setMonth, onEdit }) {
         ${up.total > 0 && html`<div class="hero-up small">counting ${money(up.total, base, { round: true })} still to be paid</div>`}`}
     </section>
 
+    ${cash.length > 0 && html`<button class=${'cash-card' + (cashOnly ? ' on' : '')} onClick=${() => { setCashOnly(!cashOnly); setFilter(null); }}>
+      <span class="cash-ico">💴</span>
+      <span class="cash-main"><small>Cash · not in budget</small><b>${moneyMix(sumByCur(cash))}</b></span>
+      <span class="cash-side">${cash.length} payment${cash.length === 1 ? '' : 's'}${cashToHandIn > 0 ? html`<br />🧾 ${cashToHandIn} to hand in` : ''}</span>
+    </button>`}
+
     ${pending.length > 0 && html`<a class="pending-chip" href="#receipts">
       <span>🧾 <b>${pending.length}</b> receipt${pending.length === 1 ? '' : 's'} to hand in</span>
       <span class="amt">${moneyMix(sumByCur(pending))}</span>
@@ -219,7 +232,7 @@ function Home({ s, month, setMonth, onEdit }) {
     ${catRows.length > 0 && html`<section class="card">
       ${catRows.map(({ c, v, u }) => {
         const of = c.budget > 0 ? c.budget : maxCat;
-        return html`<button class=${'cat-row' + (filter === c.id ? ' on' : '') + (filter && filter !== c.id ? ' dim' : '')} onClick=${() => setFilter(filter === c.id ? null : c.id)}>
+        return html`<button class=${'cat-row' + (filter === c.id ? ' on' : '') + (filter && filter !== c.id ? ' dim' : '')} onClick=${() => { setFilter(filter === c.id ? null : c.id); setCashOnly(false); }}>
         <span class="cat-ico sm" style=${{ background: c.color + '22', color: c.color }}>${c.icon}</span>
         <span class="cat-name">${c.name}</span>
         <span class="amt">${money(v, base, { round: true })}${u > 0 ? html`<small class="up"> +${money(u, base, { round: true })}</small>` : ''}${c.budget > 0 ? html`<small> / ${money(c.budget, base, { round: true })}</small>` : ''}</span>
@@ -229,6 +242,7 @@ function Home({ s, month, setMonth, onEdit }) {
     </section>`}
 
     ${filter && html`<div class="filter-note">Showing ${catOf(settings, filter).name} only · <button class="link" onClick=${() => setFilter(null)}>show all</button></div>`}
+    ${cashOnly && html`<div class="filter-note">Showing cash only · <button class="link" onClick=${() => setCashOnly(false)}>show all</button></div>`}
 
     ${upShown.length > 0 && html`<section class="day upcoming">
       <div class="day-head"><span>To be paid ${thisMonth ? 'this month' : 'in ' + monthLabel(month).split(' ')[0]}</span><span>${moneyMix(sumByCur(upShown))}</span></div>
@@ -251,7 +265,10 @@ function Home({ s, month, setMonth, onEdit }) {
     </div>`}
 
     ${groups.map(g => html`<section class="day">
-      <div class="day-head"><span>${dayLabel(g.date)}</span><span>${moneyMix(sumByCur(g.items))}</span></div>
+      <div class="day-head"><span>${dayLabel(g.date)}</span><span>${(() => {
+        const card = g.items.filter(e => !isCash(e)), money_ = g.items.filter(isCash);
+        return html`${card.length ? moneyMix(sumByCur(card)) : ''}${money_.length ? html`<span class="cash-sum">${card.length ? ' · ' : ''}💴 ${moneyMix(sumByCur(money_))}</span>` : ''}`;
+      })()}</span></div>
       ${g.items.map(e => html`<${EntryRow} key=${e.id} e=${e} settings=${settings} onClick=${() => onEdit(e.id)} />`)}
     </section>`)}
   </div>`;
@@ -265,16 +282,23 @@ function Receipts({ s, onEdit }) {
   const [handIn, setHandIn] = useState(false);
   const [open, setOpen] = useState(null);
   const [rename, setRename] = useState(null);
+  const [payView, setPayView] = useState('all'); // all | card | cash
 
-  const pending = useMemo(() => Object.values(s.entries).filter(e => e.rc === 'pending')
+  const allPending = useMemo(() => Object.values(s.entries).filter(e => e.rc === 'pending')
     .sort((a, b) => b.date.localeCompare(a.date) || (b.created || 0) - (a.created || 0)), [s.entries]);
+  const hasCash = allPending.some(isCash);
+  const pending = !hasCash || payView === 'all' ? allPending : allPending.filter(e => (payView === 'cash') === isCash(e));
+  const split = list => {
+    const card = list.filter(e => !isCash(e)), cash = list.filter(isCash);
+    return cash.length ? html`${card.length ? html`💳 ${moneyMix(sumByCur(card))} · ` : ''}<span class="cash-sum">💴 ${moneyMix(sumByCur(cash))}</span>` : moneyMix(sumByCur(list));
+  };
   const collected = useMemo(() => Object.values(s.entries).filter(e => e.rc === 'collected'), [s.entries]);
 
   // drop selections of receipts that are no longer pending
   useEffect(() => {
     const ids = new Set(pending.map(e => e.id));
     if ([...sel].some(id => !ids.has(id))) setSel(new Set([...sel].filter(id => ids.has(id))));
-  }, [pending]);
+  }, [allPending, payView]);
 
   const months = [];
   for (const e of pending) {
@@ -297,16 +321,19 @@ function Receipts({ s, onEdit }) {
   return html`<div class="page">
     <header class="top"><h1>Receipts</h1><${SyncDot} /></header>
     <div class="seg">
-      <button class=${view === 'pending' ? 'on' : ''} onClick=${() => setView('pending')}>To hand in <b>${pending.length}</b></button>
+      <button class=${view === 'pending' ? 'on' : ''} onClick=${() => setView('pending')}>To hand in <b>${allPending.length}</b></button>
       <button class=${view === 'done' ? 'on' : ''} onClick=${() => setView('done')}>Handed in <b>${collected.length}</b></button>
     </div>
 
     ${view === 'pending' && html`
+      ${hasCash && html`<div class="chips pay-filter">
+        ${[['all', 'All'], ['card', '💳 Card'], ['cash', '💴 Cash']].map(([k, l]) => html`<button class=${'chip' + (payView === k ? ' on' : '')} onClick=${() => setPayView(k)}>${l}</button>`)}
+      </div>`}
       ${pending.length === 0 && html`<div class="empty"><div class="empty-ico">🧾</div>
         <p>No receipts waiting.</p>
         <p class="muted">Paper receipts you scan or mark as "To hand in" wait here until they're collected. Then select them and tap <b>Hand in</b>.</p></div>`}
       ${pending.length > 0 && html`<div class="row-between pad">
-        <span class="muted">${moneyMix(sumByCur(pending))} in total</span>
+        <span class="muted">${split(pending)} in total</span>
         <button class="link" onClick=${() => toggle(pending.map(e => e.id))}>${selected.length === pending.length ? 'Select none' : 'Select all'}</button>
       </div>`}
       ${months.map(g => {
@@ -314,7 +341,7 @@ function Receipts({ s, onEdit }) {
         return html`<section class="day">
           <label class="day-head check">
             <input type="checkbox" checked=${all} onChange=${() => toggle(ids)} />
-            <span>${monthLabel(g.m)}</span><span>${moneyMix(sumByCur(g.items))}</span>
+            <span>${monthLabel(g.m)}</span><span>${split(g.items)}</span>
           </label>
           ${g.items.map(e => html`<div class="sel-row" key=${e.id}>
             <input type="checkbox" aria-label="Select" checked=${sel.has(e.id)} onChange=${() => toggle([e.id])} />
@@ -323,7 +350,7 @@ function Receipts({ s, onEdit }) {
         </section>`;
       })}
       ${selected.length > 0 && html`<div class="action-bar">
-        <span><b>${selected.length}</b> selected · ${moneyMix(sumByCur(selected))}</span>
+        <span><b>${selected.length}</b> selected · ${split(selected)}</span>
         <button class="btn primary" onClick=${() => setHandIn(true)}>Hand in</button>
       </div>`}
     `}
@@ -334,7 +361,7 @@ function Receipts({ s, onEdit }) {
         <p class="muted">Each time receipts are collected they're kept here as one batch, with the date and total.</p></div>`}
       ${batches.map(b => html`<section class="card batch" key=${b.id}>
         <button class="batch-head" onClick=${() => setOpen(open === b.id ? null : b.id)}>
-          <span><b>${b.name}</b><small>${b.date ? shortDate(b.date) + ' · ' : ''}${b.items.length} receipt${b.items.length === 1 ? '' : 's'}</small></span>
+          <span><b>${b.name}</b><small>${b.date ? shortDate(b.date) + ' · ' : ''}${b.items.length} receipt${b.items.length === 1 ? '' : 's'}${b.items.some(isCash) ? html` · <span class="cash-sum">💴 ${moneyMix(sumByCur(b.items.filter(isCash)))} cash</span>` : ''}</small></span>
           <span class="amt">${moneyMix(sumByCur(b.items))}</span>
           <span class=${'chev' + (open === b.id ? ' up' : '')}>›</span>
         </button>
@@ -402,6 +429,9 @@ function Editor({ route, file, s, onDone }) {
   const [manageCats, setManageCats] = useState(false);
   const [eomPick, setEomPick] = useState(null); // null = automatic (on when the date is a month's last day)
   const [rc, setRc] = useState(existing?.rc || null);
+  const [pay, setPay] = useState(existing && isCash(existing) ? 'cash' : 'card');
+  const payTouched = useRef(!!existing);
+  const choosePay = p => { payTouched.current = true; setPay(p); if (p === 'cash' && !existing && !rc) setRc('pending'); };
   const [batch, setBatch] = useState(existing?.batch || '');
   const [photo, setPhoto] = useState(null); // Blob
   const [photoUrl, setPhotoUrl] = useState(null);
@@ -445,6 +475,7 @@ function Editor({ route, file, s, onDone }) {
       });
       if (my !== run.current) return;
       if (r.cur && CUR[r.cur]) setCur(r.cur);
+      if (r.pay && !payTouched.current) setPay(r.pay);
       if (r.total && !touched.current) setAmount(String(r.total));
       if (r.date) setDate(r.date);
       setScan({ status: 'done', parsed: r });
@@ -464,13 +495,13 @@ function Editor({ route, file, s, onDone }) {
     const rid = repeat && !rule ? uid() : null;
     const e = {
       id: existing?.id || (rid ? `r-${rid}-${date}` : uid()), amount: roundAmount(num, cur), cur, cat, date, note: note.trim(),
-      rc: rc || null, batch: rc === 'collected' ? batch || null : null, photo: !!photo,
+      rc: rc || null, batch: rc === 'collected' ? batch || null : null, photo: !!photo, pay: pay === 'cash' ? 'cash' : null,
       rec: rid || existing?.rec || null, created: existing?.created || Date.now(),
     };
     store.putEntry(e);
     // The rule starts at this payment; later payments are added on their dates (and right away if already past).
     const eomOn = !!repeat && PLAN[repeat].every === 'month' && (eomPick ?? isLastDay(date));
-    if (rid) store.putRecurring({ id: rid, name: e.note || catOf(settings, cat).name, amount: e.amount, cur, cat, every: PLAN[repeat].every, n: PLAN[repeat].n, eom: eomOn, start: date, last: eomOn ? endOfMonth(date) : date, active: true, created: Date.now() });
+    if (rid) store.putRecurring({ id: rid, name: e.note || catOf(settings, cat).name, amount: e.amount, cur, cat, every: PLAN[repeat].every, n: PLAN[repeat].n, eom: eomOn, start: date, last: eomOn ? endOfMonth(date) : date, active: true, created: Date.now(), ...(pay === 'cash' ? { pay: 'cash' } : {}) });
     if (photoChanged) photo ? photos.put(e.id, photo) : photos.del(e.id);
     toast((existing ? 'Saved' : `Added ${money(e.amount, cur)} · ${catOf(settings, cat).name}`) + (rid ? ` · repeats ${PLAN[repeat].label.toLowerCase()}` : ''));
     onDone();
@@ -498,6 +529,10 @@ function Editor({ route, file, s, onDone }) {
         onInput=${e => { touched.current = true; setAmount(e.target.value); }} aria-label="Amount" />
     </div>
 
+    <div class=${'seg pay' + (pay === 'cash' ? ' is-cash' : '')}>
+      <button class=${pay === 'card' ? 'on' : ''} onClick=${() => choosePay('card')}>💳 Card</button>
+      <button class=${pay === 'cash' ? 'on' : ''} onClick=${() => choosePay('cash')}>💴 Cash <small>not in budget</small></button>
+    </div>
     <div class="two meta">
       <label class="field">📅 Date<input type="date" value=${date} onInput=${e => setDate(e.target.value || today())} /></label>
       <label class="field">✏️ Note<input value=${note} placeholder="Shop, item…" onInput=${e => setNote(e.target.value)} /></label>
@@ -786,10 +821,10 @@ function CatEditor({ cat, s, onClose, onSaved }) {
 
 function exportCsv(s) {
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const rows = [['Date', 'Category', 'Amount', 'Currency', 'Note', 'Receipt', 'Batch', 'Batch date']];
+  const rows = [['Date', 'Category', 'Amount', 'Currency', 'Paid with', 'Note', 'Receipt', 'Batch', 'Batch date']];
   for (const e of Object.values(s.entries).sort((a, b) => a.date.localeCompare(b.date))) {
     const b = e.batch && s.batches[e.batch];
-    rows.push([e.date, catOf(s.settings, e.cat).name, e.amount, e.cur, e.note,
+    rows.push([e.date, catOf(s.settings, e.cat).name, e.amount, e.cur, isCash(e) ? 'Cash' : 'Card', e.note,
       { pending: 'To hand in', collected: 'Handed in' }[e.rc] || '', b?.name || '', b?.date || '']);
   }
   const blob = new Blob(['﻿' + rows.map(r => r.map(q).join(',')).join('\r\n')], { type: 'text/csv' });

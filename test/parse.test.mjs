@@ -1,4 +1,4 @@
-import { parseReceipt, toNumber } from '../js/parse.js';
+import { parseReceipt, toNumber, findPay } from '../js/parse.js';
 const today = new Date(2026, 10, 25);
 const cases = [
   ['lawson', `ローソン 渋谷 店
@@ -70,4 +70,8 @@ for (const [name, text, total, cur, date] of cases) {
   console.log(ok ? 'ok  ' : 'FAIL', name, '→', r.total, r.cur, r.date, '| top:', r.candidates.slice(0, 4).map(c => `${c.value}(${c.score.toFixed(1)} ${c.label})`).join(', '));
 }
 for (const [s, v] of [['1,280', 1280], ['12.50', 12.5], ['1.234,56', 1234.56], ['538', 538], ['12,5', 12.5]]) if (toNumber(s) !== v) { fail++; console.log('FAIL toNumber', s, toNumber(s)); }
+for (const [name, i, want] of [['lawson cash', 0, 'cash'], ['aeon credit', 1, 'card'], ['ic card', 2, 'card'], ['us cash', 4, 'cash'], ['ru cash', 5, 'cash'], ['cafe unknown', 6, null]]) {
+  const got = parseReceipt(cases[i][1], { today }).pay;
+  if (got !== want) { fail++; console.log('FAIL pay', name, got); } else console.log('ok   pay', name, '→', got);
+}
 console.log(fail ? `${fail} failed` : 'all passed'); process.exit(fail ? 1 : 0);

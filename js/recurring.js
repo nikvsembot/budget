@@ -65,7 +65,7 @@ export function upcoming(state, from, to) {
 }
 export const makeEntry = (r, date) => ({
   id: entryId(r, date), amount: r.amount, cur: r.cur, cat: r.cat, date, note: r.name,
-  rc: null, batch: null, photo: false, rec: r.id, created: Date.now(),
+  rc: null, batch: null, photo: false, rec: r.id, created: Date.now(), ...(r.pay === 'cash' ? { pay: 'cash' } : {}),
 });
 
 // Adds every payment that has come due. Returns the new entries.

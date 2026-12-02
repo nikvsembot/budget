@@ -235,3 +235,20 @@ input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--acc); flex
 .cat-row small.up { color: var(--mut); opacity: .75; font-weight: 500; }
 .entry.ghost { background: transparent; border-style: dashed; opacity: .6; }
 .day.upcoming .day-head { color: #8fb7a8; }
+
+/* cash: tracked apart from card spending */
+.cash-card { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; padding: 9px 14px; margin-bottom: 12px; border-radius: 14px; background: #1d2014; border: 1px solid #3a3f1f; color: #e6e2a6; }
+.cash-card.on { border-color: #c9c46a; background: #262a17; }
+.cash-ico { font-size: 22px; }
+.cash-main { flex: 1; display: flex; flex-direction: column; line-height: 1.25; }
+.cash-main small { color: #b4b07a; font-size: 12px; }
+.cash-main b { font-size: 18px; font-variant-numeric: tabular-nums; color: #f3efbd; }
+.cash-side { font-size: 12.5px; color: #b4b07a; text-align: right; line-height: 1.35; }
+.cash-sum { color: #d8d38c; }
+.badge.cash { background: #2a2b16; font-size: 13px; }
+.seg.pay { margin-bottom: 10px; }
+.seg.pay button { padding: 8px 6px; font-size: 14px; }
+.seg.pay button small { font-weight: 400; font-size: 11px; opacity: .75; margin-left: 3px; }
+.seg.pay.is-cash { border-color: #3a3f1f; }
+.seg.pay.is-cash button.on { background: #2f3318; color: #f3efbd; }
+.chips.pay-filter { margin: 0 0 10px; }

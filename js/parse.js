@@ -19,6 +19,17 @@ const NOT_TOTAL = [
   ['値引', 5], ['割引', 5], ['discount', 5], ['скидка', 5], ['tel', 10], ['電話', 10], ['тел', 10], ['no.', 4],
 ];
 
+// How it was paid. Card-like words win over cash words (card slips can also say お預り).
+const CARD_WORDS = ['クレジット', 'カード', '交通系', 'suica', 'pasmo', 'icoca', '電子マネー', 'quicpay', 'paypay', '楽天ペイ', 'd払い', 'aupay',
+  'credit', 'debit', 'visa', 'master', 'jcb', 'amex', 'applepay', 'googlepay', 'contactless', 'безнал', 'карт'];
+const CASH_WORDS = ['現金', '預り', '預かり', 'お釣', '釣銭', 'おつり', 'cash', 'change', 'tendered', 'наличн', 'сдача'];
+export function findPay(lines) {
+  const key = lines.join(' ').toLowerCase().replace(/\s+/g, '');
+  if (CARD_WORDS.some(w => key.includes(w))) return 'card';
+  if (CASH_WORDS.some(w => key.includes(w))) return 'cash';
+  return null;
+}
+
 const SYMBOLS = { '¥': 'JPY', '円': 'JPY', '\\': 'JPY', '$': 'USD', '€': 'EUR', '£': 'GBP', '₩': 'KRW', '원': 'KRW', '₽': 'RUB', 'руб': 'RUB', '฿': 'THB', '₸': 'KZT', '₴': 'UAH', '₾': 'GEL', '₺': 'TRY', '₫': 'VND', '₱': 'PHP', '₹': 'INR' };
 
 export function normalize(text) {
@@ -185,5 +196,5 @@ export function parseReceipt(text, opts = {}) {
   }
   const candidates = [...byValue.values()].sort((a, b) => b.score - a.score || b.value - a.value).slice(0, 8);
   const total = candidates.length && candidates[0].score > 0 ? candidates[0].value : null;
-  return { total, cur, date, candidates, lines };
+  return { total, cur, date, pay: findPay(lines), candidates, lines };
 }

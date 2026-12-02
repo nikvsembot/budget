@@ -16,6 +16,9 @@ A phone-first web app (installable on Android from Chrome, also works on a PC):
   Payments still to come this month show faintly on the Budget tab ("＋ ¥3,600 to be paid", dashed rows,
   striped part of the bars). Expenses dated after today count as *to be paid*, not *spent*, and the
   "left" amount is budget − spent − to be paid.
+- **Cash** — mark an expense *💴 Cash* (scanned receipts are detected automatically). Cash is kept out of
+  Spent, the categories and the budget, and shown in its own small Cash bar (tap it to list cash only).
+  Cash receipts still go to *To hand in*; the Receipts tab can filter Card / Cash and shows cash totals per batch.
 - **Categories** — add one right from the Add screen (＋ New), pick an icon from a grid, and delete from the list;
   a deleted category's expenses and recurring payments move to a category you choose (with Undo).
 - **Budget** — monthly totals per category, optional monthly budgets, several currencies
@@ -44,6 +47,7 @@ node test/recurring.test.mjs                # recurring payment dates
 python3 -I test/e2e_recurring.py .          # recurring payments in a phone-sized browser
 python3 -I test/e2e_categories.py .         # adding/deleting categories, 6-month repeats
 python3 -I test/e2e_upcoming.py .           # 'to be paid' recurring payments on the Budget tab
+python3 -I test/e2e_cash.py .               # cash kept apart, Cash bar, receipts filter
 python3 -I test/e2e_scan.py .               # fake phone photos -> Scan -> checks the amount (needs Playwright)
 ```
 
