@@ -252,3 +252,23 @@ input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--acc); flex
 .seg.pay.is-cash { border-color: #3a3f1f; }
 .seg.pay.is-cash button.on { background: #2f3318; color: #f3efbd; }
 .chips.pay-filter { margin: 0 0 10px; }
+
+/* spend per day */
+.per-day { display: flex; flex-direction: column; gap: 3px; width: 100%; text-align: left; margin-top: 12px; padding: 11px 13px; border-radius: 14px; background: #0c1a15cc; border: 1px solid #2c5a49; color: #cfe9df; }
+.per-day .pd-top { display: flex; align-items: baseline; gap: 6px; font-size: 15px; }
+.per-day .pd-top b { font-size: 24px; font-weight: 700; color: #eafff6; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+.per-day .pd-days { margin-left: auto; font-size: 12.5px; color: #8fb7a8; }
+.per-day .pd-sub { font-size: 13.5px; color: #b9d3c9; }
+.per-day .pd-sub b { color: #eafff6; font-weight: 600; }
+.per-day.warn { border-color: #6a4a1c; }
+.per-day.warn .pd-sub b { color: var(--warm); }
+.per-day.over { border-color: #6b2e2e; background: #1f1212cc; }
+.per-day.over .pd-top b { color: var(--neg); }
+.per-day .pd-hint { font-size: 11.5px; color: #6f978a; }
+.pd-calc { display: flex; flex-direction: column; gap: 3px; margin-top: 6px; padding-top: 8px; border-top: 1px dashed #2c5a49; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.pd-calc span { display: flex; justify-content: space-between; gap: 10px; }
+.pd-calc i { font-style: normal; color: #8fb7a8; }
+.pd-calc .pd-line { border-top: 1px solid #2c5a49; padding-top: 3px; }
+.pd-calc b { color: #eafff6; }
+.pd-calc .pd-note { justify-content: flex-start; font-size: 11.5px; color: #6f978a; }
+.per-day.empty-pd { font-size: 13.5px; color: #9fd8c2; }

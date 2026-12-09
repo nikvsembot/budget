@@ -10,7 +10,7 @@ import {
   CURRENCIES, CUR, money, moneyMix, sumByCur, roundAmount,
 } from './util.js';
 
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const TABS = ['home', 'receipts', 'settings'];
 const isCash = e => e.pay === 'cash'; // cash is tracked apart from card spending and the budget
 
@@ -118,6 +118,7 @@ function Home({ s, month, setMonth, onEdit }) {
   const fx = useRates(base);
   const [filter, setFilter] = useState(null);
   const [cashOnly, setCashOnly] = useState(false);
+  const [showCalc, setShowCalc] = useState(false);
 
   const t = today();
   const all = useMemo(() => Object.values(s.entries)
@@ -188,6 +189,22 @@ function Home({ s, month, setMonth, onEdit }) {
   const budget = settings.budget || 0;
   const daysLeft = thisMonth ? new Date(+month.slice(0, 4), +month.slice(5, 7), 0).getDate() - new Date().getDate() + 1 : 0;
   const maxCat = Math.max(1, ...catRows.map(x => x.v + x.u));
+
+  // How much can still be spent per day: what's left of the budget at the start of today
+  // (budget − spent before today − still to be paid), shared over the days left including today.
+  const perDay = useMemo(() => {
+    if (!budget || month < monthOf(t)) return null;
+    const days = thisMonth ? daysLeft : new Date(+month.slice(0, 4), +month.slice(5, 7), 0).getDate();
+    let today_ = 0;
+    if (thisMonth) for (const e of list) if (e.date === t) today_ += convert(e.amount, e.cur, base, fx) ?? 0;
+    const before = stats.total - today_;
+    const pool = budget - before - up.total;
+    const daily = Math.max(0, Math.floor(pool / days));
+    const todayLeft = daily - today_;
+    const restDays = days - 1;
+    const fromTomorrow = restDays > 0 ? Math.max(0, Math.floor((pool - today_) / restDays)) : null;
+    return { days, today: today_, before, pool, daily, todayLeft, fromTomorrow };
+  }, [budget, month, t, thisMonth, daysLeft, list, stats, up, fx, base]);
   const upShown = cashOnly ? [] : filter ? up.items.filter(p => p.cat === filter) : up.items;
   const pct = (v, of) => Math.max(0, Math.min(100, (v / of) * 100));
 
@@ -211,6 +228,23 @@ function Home({ s, month, setMonth, onEdit }) {
           ? html`<b class="neg">${money(stats.total + up.total - budget, base, { round: true })} over</b> the ${money(budget, base, { round: true })} budget`
           : html`<b>${money(budget - stats.total - up.total, base, { round: true })} left</b> of ${money(budget, base, { round: true })}${thisMonth ? ` · ${daysLeft} day${daysLeft === 1 ? '' : 's'} to go` : ''}`}</div>
         ${up.total > 0 && html`<div class="hero-up small">counting ${money(up.total, base, { round: true })} still to be paid</div>`}`}
+      ${perDay && html`<button class=${'per-day' + (perDay.pool <= 0 ? ' over' : perDay.todayLeft < 0 ? ' warn' : '')} onClick=${() => setShowCalc(!showCalc)}>
+        <span class="pd-top"><b>${money(perDay.daily, base, { round: true })}</b> a day${thisMonth ? '' : ` in ${monthLabel(month).split(' ')[0]}`}<span class="pd-days">${perDay.days} day${perDay.days === 1 ? '' : 's'}${thisMonth ? ' left' : ''}</span></span>
+        ${thisMonth && perDay.pool > 0 && html`<span class="pd-sub">${perDay.todayLeft >= 0
+          ? html`Today: <b>${money(perDay.todayLeft, base, { round: true })}</b> left${perDay.today > 0 ? ` (spent ${money(perDay.today, base, { round: true })})` : ''}`
+          : html`Today: <b>${money(-perDay.todayLeft, base, { round: true })} over</b>${perDay.fromTomorrow !== null ? ` · from tomorrow ${money(perDay.fromTomorrow, base, { round: true })} a day` : ''}`}</span>`}
+        ${perDay.pool <= 0 && html`<span class="pd-sub">Nothing left to spend this month</span>`}
+        ${showCalc && html`<span class="pd-calc">
+          <span><i>Budget</i>${money(budget, base, { round: true })}</span>
+          ${perDay.before > 0 && html`<span><i>− Spent${thisMonth ? ' before today' : ''}</i>${money(perDay.before, base, { round: true })}</span>`}
+          ${up.total > 0 && html`<span><i>− Still to be paid</i>${money(up.total, base, { round: true })}</span>`}
+          <span class="pd-line"><i>= Left to spend</i>${money(Math.max(0, perDay.pool), base, { round: true })}</span>
+          <span><i>÷ ${perDay.days} day${perDay.days === 1 ? '' : 's'}${thisMonth ? ' (incl. today)' : ''}</i><b>${money(perDay.daily, base, { round: true })} a day</b></span>
+          <span class="pd-note">Cash isn't counted. Tap to hide.</span>
+        </span>`}
+        ${!showCalc && html`<span class="pd-hint">Tap to see the calculation</span>`}
+      </button>`}
+      ${!budget && month >= monthOf(t) && html`<a class="per-day empty-pd" href="#settings">Set a monthly budget in Settings to see how much you can spend per day ›</a>`}
     </section>
 
     ${cash.length > 0 && html`<button class=${'cash-card' + (cashOnly ? ' on' : '')} onClick=${() => { setCashOnly(!cashOnly); setFilter(null); }}>

@@ -21,6 +21,8 @@ A phone-first web app (installable on Android from Chrome, also works on a PC):
   Cash receipts still go to *To hand in*; the Receipts tab can filter Card / Cash and shows cash totals per batch.
 - **Categories** — add one right from the Add screen (＋ New), pick an icon from a grid, and delete from the list;
   a deleted category's expenses and recurring payments move to a category you choose (with Undo).
+- **Spend per day** — on the Budget card: (budget − spent before today − still to be paid) ÷ days left including
+  today, what's left for today, and from-tomorrow amount if today went over. Tap it to see the calculation.
 - **Budget** — monthly totals per category, optional monthly budgets, several currencies
   (converted to your main currency with daily [Frankfurter](https://frankfurter.dev) rates).
 - **Sync** — sign in with Google on the phone and the PC to share one budget (same Firebase project as Deckscan).
@@ -48,6 +50,7 @@ python3 -I test/e2e_recurring.py .          # recurring payments in a phone-size
 python3 -I test/e2e_categories.py .         # adding/deleting categories, 6-month repeats
 python3 -I test/e2e_upcoming.py .           # 'to be paid' recurring payments on the Budget tab
 python3 -I test/e2e_cash.py .               # cash kept apart, Cash bar, receipts filter
+python3 -I test/e2e_perday.py .             # spend-per-day calculator
 python3 -I test/e2e_scan.py .               # fake phone photos -> Scan -> checks the amount (needs Playwright)
 ```
 
