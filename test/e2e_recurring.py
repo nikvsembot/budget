@@ -94,7 +94,7 @@ def main():
 
         # 4. Pause Discord
         page.click('.editor .entry:has-text("Discord Nitro")')
-        page.uncheck('.modal .switch:not(.lastday) input')
+        page.uncheck('.modal .switch:has-text("Active") input')
         page.click('.modal .btn.primary')
         time.sleep(0.5)
         d = [r for r in rules() if r['name'] == 'Discord Nitro'][0]
