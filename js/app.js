@@ -10,9 +10,12 @@ import {
   CURRENCIES, CUR, money, moneyMix, sumByCur, roundAmount,
 } from './util.js';
 
-const VERSION = '1.5.0';
+const VERSION = '1.6.0';
 const TABS = ['home', 'receipts', 'settings'];
 const isCash = e => e.pay === 'cash'; // cash is tracked apart from card spending and the budget
+// Invoices: e.inv = null | 'todo' (needs downloading) | 'done' (downloaded, e.invAt = when ticked)
+const invTodo = (e, t = today()) => e.inv === 'todo' && e.date <= t;
+let openInvoices = false; // set before going to the Receipts tab to land on the Invoices list
 
 // ---------- hooks ----------
 function useStore() {
@@ -96,6 +99,13 @@ function ReceiptBadge({ e }) {
     : html`<span class="badge done" title="Receipt handed in">✓</span>`;
 }
 
+function InvoiceBadge({ e }) {
+  if (!e.inv) return null;
+  return e.inv === 'todo'
+    ? html`<span class="badge inv-todo" title="Invoice to download">📄</span>`
+    : html`<span class="badge inv-done" title="Invoice downloaded">📄<i>✓</i></span>`;
+}
+
 function EntryRow({ e, settings, onClick, right }) {
   const c = catOf(settings, e.cat);
   return html`<button class="entry" onClick=${onClick}>
@@ -107,6 +117,7 @@ function EntryRow({ e, settings, onClick, right }) {
     ${e.rec && html`<span class="badge rec" title="Recurring payment">🔁</span>`}
     ${isCash(e) && html`<span class="badge cash" title="Paid in cash">💴</span>`}
     <${ReceiptBadge} e=${e} />
+    <${InvoiceBadge} e=${e} />
     <span class="amt">${money(e.amount, e.cur)}</span>
   </button>`;
 }
@@ -170,6 +181,7 @@ function Home({ s, month, setMonth, onEdit }) {
     .sort((a, b) => b.v + b.u - (a.v + a.u)), [stats, up, settings]);
 
   const pending = useMemo(() => Object.values(s.entries).filter(e => e.rc === 'pending'), [s.entries]);
+  const invCount = useMemo(() => Object.values(s.entries).filter(e => invTodo(e, t)).length, [s.entries, t]);
   const rec = useMemo(() => {
     const rules = Object.values(s.recurring || {}).filter(r => r.active);
     if (!rules.length) return null;
@@ -253,6 +265,11 @@ function Home({ s, month, setMonth, onEdit }) {
       <span class="cash-side">${cash.length} payment${cash.length === 1 ? '' : 's'}${cashToHandIn > 0 ? html`<br />🧾 ${cashToHandIn} to hand in` : ''}</span>
     </button>`}
 
+    ${invCount > 0 && html`<a class="inv-chip" href="#receipts" onClick=${() => { openInvoices = true; }}>
+      <span>📄 <b>${invCount}</b> invoice${invCount === 1 ? '' : 's'} to download</span>
+      <span class="muted small">tick when done ›</span>
+    </a>`}
+
     ${pending.length > 0 && html`<a class="pending-chip" href="#receipts">
       <span>🧾 <b>${pending.length}</b> receipt${pending.length === 1 ? '' : 's'} to hand in</span>
       <span class="amt">${moneyMix(sumByCur(pending))}</span>
@@ -308,10 +325,59 @@ function Home({ s, month, setMonth, onEdit }) {
   </div>`;
 }
 
+// ---------- Invoices ----------
+function Invoices({ s, onEdit }) {
+  const { settings } = s;
+  const t = today();
+  const [showAll, setShowAll] = useState(false);
+  const byNew = (a, b) => b.date.localeCompare(a.date) || (b.created || 0) - (a.created || 0);
+  const all = Object.values(s.entries);
+  const todo = all.filter(e => invTodo(e, t)).sort(byNew);
+  const later = all.filter(e => e.inv === 'todo' && e.date > t).length;
+  const done = all.filter(e => e.inv === 'done').sort((a, b) => (b.invAt || 0) - (a.invAt || 0) || byNew(a, b));
+  const doneShown = showAll ? done : done.slice(0, 15);
+  const tick = (e, on) => {
+    store.putEntry({ ...e, inv: on ? 'done' : 'todo', invAt: on ? Date.now() : null });
+    if (on) toast(`📄 ${e.note || catOf(settings, e.cat).name}: invoice downloaded`, { label: 'Undo', fn: () => store.putEntry(e) });
+  };
+  const tickAll = () => {
+    const before = todo.map(e => ({ ...e }));
+    store.putEntries(todo.map(e => ({ ...e, inv: 'done', invAt: Date.now() })));
+    toast(`📄 ${before.length} invoices marked downloaded`, { label: 'Undo', fn: () => store.putEntries(before) });
+  };
+  const row = (e, on) => html`<div class="sel-row inv-row" key=${e.id}>
+    <label class=${'tick' + (on ? ' on' : '')} aria-label=${on ? 'Mark as not downloaded' : 'Mark invoice downloaded'}>
+      <input type="checkbox" checked=${on} onChange=${ev => tick(e, ev.target.checked)} /><span>✓</span>
+    </label>
+    <${EntryRow} e=${e} settings=${settings} right onClick=${() => onEdit(e.id)} />
+  </div>`;
+
+  return html`<div>
+    ${todo.length === 0 && done.length === 0 && html`<div class="empty"><div class="empty-ico">📄</div>
+      <p>No invoices to track yet.</p>
+      <p class="muted">When you add an expense, set <b>Invoice → To download</b>. For subscriptions like Discord, turn on <b>Needs an invoice</b> in its recurring payment, and every payment will wait here until you tick it.</p></div>`}
+
+    ${todo.length > 0 && html`<section class="day">
+      <div class="day-head"><span>To download · ${moneyMix(sumByCur(todo))}</span>
+        ${todo.length > 1 && html`<${Confirm} cls="link" label="Tick all" confirmLabel="Tick all ${todo.length}?" onConfirm=${tickAll} />`}</div>
+      ${todo.map(e => row(e, false))}
+    </section>`}
+    ${todo.length === 0 && done.length > 0 && html`<div class="all-done">✓ All invoices downloaded</div>`}
+    ${later > 0 && html`<p class="muted small pad">+ ${later} more later this month (they appear here on their payment date).</p>`}
+
+    ${done.length > 0 && html`<section class="day">
+      <div class="day-head"><span>Downloaded</span><span>${done.length}</span></div>
+      ${doneShown.map(e => row(e, true))}
+      ${done.length > doneShown.length && html`<button class="link pad" onClick=${() => setShowAll(true)}>Show all ${done.length}</button>`}
+    </section>`}
+  </div>`;
+}
+const invoiceCount = s => Object.values(s.entries).filter(e => invTodo(e)).length;
+
 // ---------- Receipts ----------
 function Receipts({ s, onEdit }) {
   const { settings } = s;
-  const [view, setView] = useState('pending');
+  const [view, setView] = useState(() => { const v = openInvoices ? 'invoices' : 'pending'; openInvoices = false; return v; });
   const [sel, setSel] = useState(() => new Set());
   const [handIn, setHandIn] = useState(false);
   const [open, setOpen] = useState(null);
@@ -357,7 +423,10 @@ function Receipts({ s, onEdit }) {
     <div class="seg">
       <button class=${view === 'pending' ? 'on' : ''} onClick=${() => setView('pending')}>To hand in <b>${allPending.length}</b></button>
       <button class=${view === 'done' ? 'on' : ''} onClick=${() => setView('done')}>Handed in <b>${collected.length}</b></button>
+      <button class=${view === 'invoices' ? 'on' : ''} onClick=${() => setView('invoices')}>📄 Invoices${invoiceCount(s) > 0 ? html` <b class="warn">${invoiceCount(s)}</b>` : ''}</button>
     </div>
+
+    ${view === 'invoices' && html`<${Invoices} s=${s} onEdit=${onEdit} />`}
 
     ${view === 'pending' && html`
       ${hasCash && html`<div class="chips pay-filter">
@@ -464,6 +533,7 @@ function Editor({ route, file, s, onDone }) {
   const [eomPick, setEomPick] = useState(null); // null = automatic (on when the date is a month's last day)
   const [rc, setRc] = useState(existing?.rc || null);
   const [pay, setPay] = useState(existing && isCash(existing) ? 'cash' : 'card');
+  const [inv, setInv] = useState(existing?.inv || null);
   const payTouched = useRef(!!existing);
   const choosePay = p => { payTouched.current = true; setPay(p); if (p === 'cash' && !existing && !rc) setRc('pending'); };
   const [batch, setBatch] = useState(existing?.batch || '');
@@ -530,12 +600,13 @@ function Editor({ route, file, s, onDone }) {
     const e = {
       id: existing?.id || (rid ? `r-${rid}-${date}` : uid()), amount: roundAmount(num, cur), cur, cat, date, note: note.trim(),
       rc: rc || null, batch: rc === 'collected' ? batch || null : null, photo: !!photo, pay: pay === 'cash' ? 'cash' : null,
+      inv: inv || null, invAt: inv === 'done' ? (existing?.inv === 'done' ? existing.invAt : Date.now()) : null,
       rec: rid || existing?.rec || null, created: existing?.created || Date.now(),
     };
     store.putEntry(e);
     // The rule starts at this payment; later payments are added on their dates (and right away if already past).
     const eomOn = !!repeat && PLAN[repeat].every === 'month' && (eomPick ?? isLastDay(date));
-    if (rid) store.putRecurring({ id: rid, name: e.note || catOf(settings, cat).name, amount: e.amount, cur, cat, every: PLAN[repeat].every, n: PLAN[repeat].n, eom: eomOn, start: date, last: eomOn ? endOfMonth(date) : date, active: true, created: Date.now(), ...(pay === 'cash' ? { pay: 'cash' } : {}) });
+    if (rid) store.putRecurring({ id: rid, name: e.note || catOf(settings, cat).name, amount: e.amount, cur, cat, every: PLAN[repeat].every, n: PLAN[repeat].n, eom: eomOn, start: date, last: eomOn ? endOfMonth(date) : date, active: true, created: Date.now(), ...(pay === 'cash' ? { pay: 'cash' } : {}), ...(inv ? { inv: true } : {}) });
     if (photoChanged) photo ? photos.put(e.id, photo) : photos.del(e.id);
     toast((existing ? 'Saved' : `Added ${money(e.amount, cur)} · ${catOf(settings, cat).name}`) + (rid ? ` · repeats ${PLAN[repeat].label.toLowerCase()}` : ''));
     onDone();
@@ -621,6 +692,14 @@ function Editor({ route, file, s, onDone }) {
         <option value="">Earlier / no batch</option>
         ${batches.map(b => html`<option value=${b.id}>${b.name} (${shortDate(b.date)})</option>`)}
       </select></label>`}
+
+    <div class="section-label">Invoice</div>
+    <div class="seg three inv-seg">
+      <button class=${!inv ? 'on' : ''} onClick=${() => setInv(null)}>None</button>
+      <button class=${inv === 'todo' ? 'on' : ''} onClick=${() => setInv('todo')}>To download</button>
+      <button class=${inv === 'done' ? 'on' : ''} onClick=${() => setInv('done')}>✓ Downloaded</button>
+    </div>
+    ${repeat && !rule && inv && html`<p class="muted small hint">Every future payment of this will also need its invoice.</p>`}
 
     ${rule ? html`<div class="rec-info">🔁 ${ruleWhen(rule)} payment “${rule.name}”${rule.active ? ` · next ${shortDate(nextDate(rule))}` : ' · paused'}
         <button class="link" onClick=${() => location.replace('#recurring')}>Manage</button></div>`
@@ -855,11 +934,12 @@ function CatEditor({ cat, s, onClose, onSaved }) {
 
 function exportCsv(s) {
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const rows = [['Date', 'Category', 'Amount', 'Currency', 'Paid with', 'Note', 'Receipt', 'Batch', 'Batch date']];
+  const rows = [['Date', 'Category', 'Amount', 'Currency', 'Paid with', 'Note', 'Receipt', 'Batch', 'Batch date', 'Invoice']];
   for (const e of Object.values(s.entries).sort((a, b) => a.date.localeCompare(b.date))) {
     const b = e.batch && s.batches[e.batch];
     rows.push([e.date, catOf(s.settings, e.cat).name, e.amount, e.cur, isCash(e) ? 'Cash' : 'Card', e.note,
-      { pending: 'To hand in', collected: 'Handed in' }[e.rc] || '', b?.name || '', b?.date || '']);
+      { pending: 'To hand in', collected: 'Handed in' }[e.rc] || '', b?.name || '', b?.date || '',
+      { todo: 'To download', done: 'Downloaded' }[e.inv] || '']);
   }
   const blob = new Blob(['﻿' + rows.map(r => r.map(q).join(',')).join('\r\n')], { type: 'text/csv' });
   const a = document.createElement('a');
@@ -952,6 +1032,7 @@ function RuleEditor({ rule, s, onClose }) {
   const firstNext = isNew ? rule.start : nextDate(rule);
   const [date, setDate] = useState(firstNext);
   const [active, setActive] = useState(rule.active);
+  const [needInv, setNeedInv] = useState(!!rule.inv);
   const [eomPick, setEomPick] = useState(isNew ? null : !!rule.eom);
   const [tried, setTried] = useState(false);
   const num = parseFloat(String(amount).replace(/[^\d.,]/g, '').replace(',', '.'));
@@ -964,7 +1045,7 @@ function RuleEditor({ rule, s, onClose }) {
     setTried(true);
     if (!valid) return;
     const { every, n } = PLAN[plan];
-    const r = { ...rule, name: name.trim(), amount: roundAmount(num, cur), cur, cat, every, n, eom, active };
+    const r = { ...rule, name: name.trim(), amount: roundAmount(num, cur), cur, cat, every, n, eom, active, inv: needInv };
     delete r.isNew;
     if (isNew) Object.assign(r, { id: uid(), start: date, last: null, created: Date.now() });
     else {
@@ -997,6 +1078,8 @@ function RuleEditor({ rule, s, onClose }) {
       ${isNew && date < today() && html`<p class="muted small">Payments from this date up to today are added now.</p>`}
       <div class=${'section-label' + (tried && !cat ? ' neg' : '')}>Category</div>
       <${CatGrid} s=${s} value=${cat} onPick=${setCat} />
+      <label class="switch"><input type="checkbox" checked=${needInv} onChange=${e => setNeedInv(e.target.checked)} />
+        <span>📄 Needs an invoice each time <small class="muted">(each payment waits in Invoices until ticked)</small></span></label>
       ${!isNew && html`<label class="switch"><input type="checkbox" checked=${active} onChange=${e => setActive(e.target.checked)} />
         <span>Active (turn off to pause or stop it)</span></label>`}
       ${tried && !valid && html`<p class="neg small">${!name.trim() ? 'Give it a name' : !(num > 0) ? 'Type the amount' : 'Pick a category'}</p>`}
@@ -1057,7 +1140,7 @@ function App() {
     </div>`}
     ${!overlay && html`<nav class="tabs">
       ${[['home', '🏠', 'Budget'], ['receipts', '🧾', 'Receipts'], ['settings', '⚙️', 'Settings']].map(([k, i, l]) => html`
-        <a href=${'#' + k} class=${tab === k ? 'on' : ''}><span>${i}</span>${l}${k === 'receipts' && pendingCount(s) > 0 ? html`<b class="dot">${pendingCount(s)}</b>` : ''}</a>`)}
+        <a href=${'#' + k} class=${tab === k ? 'on' : ''}><span>${i}</span>${l}${k === 'receipts' && pendingCount(s) + invoiceCount(s) > 0 ? html`<b class="dot">${pendingCount(s) + invoiceCount(s)}</b>` : ''}</a>`)}
     </nav>`}
     ${overlay === 'recurring' && html`<${RecurringPage} s=${s} onClose=${() => closeOverlay(tab)} />`}
     ${overlay && overlay !== 'recurring' && html`<${Editor} key=${overlay} route=${overlay} file=${file} s=${s} onDone=${() => { setFile(null); closeOverlay(tab); }} />`}
