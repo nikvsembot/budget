@@ -2,6 +2,7 @@ import { html, render, useState, useEffect, useMemo, useRef } from '../vendor/ui
 import { store, catOf, COLORS } from './store.js';
 import { sync, initSync, signIn, signOutUser } from './sync.js';
 import { photos } from './photos.js';
+import { cashRows, cashCsv, cashPdf, periodText, saveFile, shareFile, canShareFiles } from './cashlist.js';
 import { getRates, onRates, convert } from './fx.js';
 import { prepare, recognize, warmUp } from './ocr.js';
 import { PLAN, PLANS, planKey, ruleLabel, ruleWhen, perMonth, nextDate, addDue, isLastDay, endOfMonth, upcoming } from './recurring.js';
@@ -10,7 +11,7 @@ import {
   CURRENCIES, CUR, money, moneyMix, sumByCur, roundAmount,
 } from './util.js';
 
-const VERSION = '1.6.0';
+const VERSION = '1.7.0';
 const TABS = ['home', 'receipts', 'settings'];
 const isCash = e => e.pay === 'cash'; // cash is tracked apart from card spending and the budget
 // Invoices: e.inv = null | 'todo' (needs downloading) | 'done' (downloaded, e.invAt = when ticked)
@@ -130,6 +131,7 @@ function Home({ s, month, setMonth, onEdit }) {
   const [filter, setFilter] = useState(null);
   const [cashOnly, setCashOnly] = useState(false);
   const [showCalc, setShowCalc] = useState(false);
+  const [cashDl, setCashDl] = useState(false);
 
   const t = today();
   const all = useMemo(() => Object.values(s.entries)
@@ -293,7 +295,11 @@ function Home({ s, month, setMonth, onEdit }) {
     </section>`}
 
     ${filter && html`<div class="filter-note">Showing ${catOf(settings, filter).name} only · <button class="link" onClick=${() => setFilter(null)}>show all</button></div>`}
-    ${cashOnly && html`<div class="filter-note">Showing cash only · <button class="link" onClick=${() => setCashOnly(false)}>show all</button></div>`}
+    ${cashOnly && html`<div class="filter-note row-between">
+      <span>Showing cash only · <button class="link" onClick=${() => setCashOnly(false)}>show all</button></span>
+      <button class="btn dl" onClick=${() => setCashDl(true)}>⬇ Download list</button>
+    </div>`}
+    ${cashDl && html`<${CashDownload} s=${s} month=${month} onClose=${() => setCashDl(false)} />`}
 
     ${upShown.length > 0 && html`<section class="day upcoming">
       <div class="day-head"><span>To be paid ${thisMonth ? 'this month' : 'in ' + monthLabel(month).split(' ')[0]}</span><span>${moneyMix(sumByCur(upShown))}</span></div>
@@ -739,6 +745,7 @@ function Settings({ s }) {
   const { settings } = s;
   const sy = useSync();
   const fx = useRates(settings.cur);
+  const [cashDl, setCashDl] = useState(false);
   const set = p => store.setSettings(p);
   const toggleIn = (key, v) => {
     const list = settings[key] || [];
@@ -797,8 +804,12 @@ function Settings({ s }) {
     <section class="card pad">
       <h2>Your data</h2>
       <p class="muted small">${n} expense${n === 1 ? '' : 's'}, ${Object.keys(s.batches).length} receipt batch${Object.keys(s.batches).length === 1 ? '' : 'es'}.</p>
-      <button class="btn ghost" onClick=${() => exportCsv(s)}>Export CSV (Excel / Sheets)</button>
+      <div class="row-gap">
+        <button class="btn ghost" onClick=${() => exportCsv(s)}>Export CSV (Excel / Sheets)</button>
+        <button class="btn ghost" onClick=${() => setCashDl(true)}>💴 Download cash list</button>
+      </div>
     </section>
+    ${cashDl && html`<${CashDownload} s=${s} month=${monthOf(today())} onClose=${() => setCashDl(false)} />`}
     <p class="muted small center">Budget ${VERSION}</p>
 
   </div>`;
@@ -929,6 +940,65 @@ function CatEditor({ cat, s, onClose, onSaved }) {
       </div>`}
     </form>
     ${del && html`<${DeleteCat} cat=${cat} s=${s} count=${count} onClose=${() => setDel(false)} onDeleted=${onClose} />`}
+  </${Modal}>`;
+}
+
+// Download a list of cash payments (when, what, how much, receipt status) as PDF or Excel.
+function CashDownload({ s, month, onClose }) {
+  const t = today();
+  const thisM = monthOf(t), lastM = shiftMonth(thisM, -1);
+  const [period, setPeriod] = useState(month === thisM ? 'this' : month === lastM ? 'last' : 'month');
+  const [from, setFrom] = useState(month + '-01');
+  const [to, setTo] = useState(endOfMonth(month + '-01'));
+  const [onlyPending, setOnlyPending] = useState(false);
+  const [fmt, setFmt] = useState('pdf');
+  const [busy, setBusy] = useState(false);
+  const range = {
+    this: [thisM + '-01', endOfMonth(thisM + '-01')],
+    last: [lastM + '-01', endOfMonth(lastM + '-01')],
+    month: [month + '-01', endOfMonth(month + '-01')],
+    custom: [from, to],
+    all: [null, null],
+  }[period];
+  const rows = cashRows(s, { from: range[0], to: range[1], onlyPending });
+  const periods = [['this', 'This month'], ['last', 'Last month'], ...(month !== thisM && month !== lastM ? [['month', monthLabel(month)]] : []), ['custom', 'Choose dates'], ['all', 'All']];
+  const label = period === 'this' || period === 'last' || period === 'month' ? monthLabel(monthOf(range[0])) : periodText(range[0], range[1]);
+  const name = 'cash-' + (period === 'all' ? 'all' : period === 'custom' ? `${range[0]}_${range[1]}` : monthOf(range[0])) + (onlyPending ? '-to-hand-in' : '') + (fmt === 'pdf' ? '.pdf' : '.csv');
+  const make = () => (fmt === 'pdf' ? cashPdf(rows, { period: label + (onlyPending ? ' · receipts to hand in' : '') }) : Promise.resolve(cashCsv(rows)));
+  const run = async share => {
+    setBusy(true);
+    try {
+      const blob = await make();
+      if (share && await shareFile(blob, name)) toast('Shared ' + name);
+      else { saveFile(blob, name); toast('⬇ Saved ' + name); }
+      onClose();
+    } catch (e) { toast("Couldn't make the file: " + (e.message || e)); }
+    finally { setBusy(false); }
+  };
+  return html`<${Modal} title="💴 Download cash list" onClose=${onClose}>
+    <div class="form cash-dl">
+      <div class="field-label">Period</div>
+      <div class="chips">${periods.map(([k, l]) => html`<button type="button" class=${'chip' + (period === k ? ' on' : '')} onClick=${() => setPeriod(k)}>${l}</button>`)}</div>
+      ${period === 'custom' && html`<div class="two">
+        <label>From<input type="date" value=${from} onInput=${e => setFrom(e.target.value)} /></label>
+        <label>To<input type="date" value=${to} onInput=${e => setTo(e.target.value)} /></label>
+      </div>`}
+      <label class="switch"><input type="checkbox" checked=${onlyPending} onChange=${e => setOnlyPending(e.target.checked)} />
+        <span>Only receipts still to hand in</span></label>
+      <div class="field-label">File</div>
+      <div class="seg">
+        <button type="button" class=${fmt === 'pdf' ? 'on' : ''} onClick=${() => setFmt('pdf')}>📄 PDF</button>
+        <button type="button" class=${fmt === 'csv' ? 'on' : ''} onClick=${() => setFmt('csv')}>📊 Excel (CSV)</button>
+      </div>
+      <div class="dl-preview">
+        <b>${rows.length} cash payment${rows.length === 1 ? '' : 's'}${rows.length ? ` · ${moneyMix(sumByCur(rows))}` : ''}</b>
+        ${rows.slice(0, 3).map(r => html`<span>${shortDate(r.date)} · ${r.what} · ${money(r.amount, r.cur)}</span>`)}
+        ${rows.length > 3 && html`<span class="muted">+ ${rows.length - 3} more</span>`}
+        ${!rows.length && html`<span class="muted">No cash payments in this period.</span>`}
+      </div>
+      <button class="btn primary wide" disabled=${busy || !rows.length} onClick=${() => run(false)}>${busy ? 'Making the file…' : `⬇ Download ${fmt === 'pdf' ? 'PDF' : 'CSV'}`}</button>
+      ${canShareFiles() && html`<button class="btn ghost wide" disabled=${busy || !rows.length} onClick=${() => run(true)}>Share… (email, LINE, Drive)</button>`}
+    </div>
   </${Modal}>`;
 }
 

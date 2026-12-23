@@ -290,3 +290,11 @@ input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--acc); flex
 .all-done { text-align: center; color: var(--acc); padding: 14px; font-weight: 600; }
 p.pad, .link.pad { padding: 0 4px; display: block; margin: 6px 0; }
 .inv-seg button.on:last-child { color: var(--acc); }
+
+/* cash list download */
+.btn.dl { padding: 7px 12px; font-size: 13.5px; background: #262a17; border-color: #4a4f26; color: #f3efbd; border-radius: 11px; }
+.filter-note.row-between { display: flex; align-items: center; }
+.cash-dl .chips .chip { font-weight: 550; }
+.dl-preview { display: flex; flex-direction: column; gap: 3px; padding: 11px 13px; border-radius: 13px; background: var(--s2); font-size: 13.5px; }
+.dl-preview b { font-size: 14.5px; }
+.dl-preview span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #c3c8cc; }

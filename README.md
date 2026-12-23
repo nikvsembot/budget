@@ -19,6 +19,9 @@ A phone-first web app (installable on Android from Chrome, also works on a PC):
 - **Cash** — mark an expense *💴 Cash* (scanned receipts are detected automatically). Cash is kept out of
   Spent, the categories and the budget, and shown in its own small Cash bar (tap it to list cash only).
   Cash receipts still go to *To hand in*; the Receipts tab can filter Card / Cash and shows cash totals per batch.
+- **Cash list download** — in the cash view (tap the Cash bar → ⬇ Download list) or Settings → Your data:
+  this month / last month / chosen dates / all, optionally only receipts still to hand in, as a PDF
+  (date, what, category, amount, receipt status, totals; drawn on a canvas so Japanese prints right) or CSV.
 - **Categories** — add one right from the Add screen (＋ New), pick an icon from a grid, and delete from the list;
   a deleted category's expenses and recurring payments move to a category you choose (with Undo).
 - **Invoices** — set *Invoice → To download* on any expense (or *Needs an invoice* on a recurring payment, so
@@ -37,6 +40,7 @@ A phone-first web app (installable on Android from Chrome, also works on a PC):
 | --- | --- |
 | `js/app.js` | Screens (Preact + htm, no build step) |
 | `js/parse.js` | Finds total / date / currency in the OCR text |
+| `js/cashlist.js` | Cash list as PDF (hand-written PDF with JPEG pages) or CSV |
 | `js/recurring.js` | Payment dates of recurring rules (month ends, leap years) and adding the ones due |
 | `js/ocr.js` | Photo clean-up (straighten, even out shadows) + Tesseract |
 | `js/store.js`, `js/sync.js` | Data on the phone + Firebase sync (`users/{uid}/budget*`) |
@@ -55,6 +59,7 @@ python3 -I test/e2e_upcoming.py .           # 'to be paid' recurring payments on
 python3 -I test/e2e_cash.py .               # cash kept apart, Cash bar, receipts filter
 python3 -I test/e2e_perday.py .             # spend-per-day calculator
 python3 -I test/e2e_invoices.py .           # invoices to download / ticked as downloaded
+python3 -I test/e2e_cashlist.py .           # cash list PDF / CSV download
 python3 -I test/e2e_scan.py .               # fake phone photos -> Scan -> checks the amount (needs Playwright)
 ```
 
